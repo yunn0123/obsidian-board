@@ -120,8 +120,8 @@ export function createServer(boardDir: string): McpServer {
     {
       description:
         "新增便條紙，寫到 <便條板>/<type>/<id>.md。id 不給時自動編為 <前綴>-<三位數流水號>：" +
-        "前綴優先用 id_prefix，否則沿用該類型既有便條紙的前綴，再否則用英文類型名。" +
-        "新建一個中文類型時請給 id_prefix（短英文，如 dev / design / review / mkt）。" +
+        "前綴優先用 id_prefix，否則用內建前綴（審查處理=review、行銷申請=mkt、程式開發=dev、設計=design），" +
+        "再否則沿用該類型既有便條紙的前綴，最後用英文類型名。新建內建以外的中文類型時請給 id_prefix（短英文）。" +
         "depends_on 的 id 必須都存在且不能造成循環，否則會被拒絕。",
       inputSchema: {
         title: z.string(),

@@ -1,6 +1,6 @@
 {
   "name": "obsidian-board",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "兩人共用的 Obsidian 便條紙進度板：共用核心 + MCP server",
   "type": "module",
   "license": "MIT",
@@ -12,10 +12,12 @@
     "node": ">=22"
   },
   "scripts": {
-    "build": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.json",
+    "build": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.json && tsc -p tsconfig.plugin.json && node scripts/build-plugin.mjs",
     "test": "npm run build && node --test \"dist/**/*.test.js\"",
     "start": "node dist/mcp/server.js",
-    "smoke": "npm run build && node dist/scripts/smoke.js"
+    "smoke": "npm run build && node dist/scripts/smoke.js",
+    "install-plugin": "node scripts/install-plugin.mjs",
+    "dev-plugin": "node scripts/build-plugin.mjs --dev"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
@@ -24,6 +26,8 @@
   },
   "devDependencies": {
     "@types/node": "^22.20.8",
+    "esbuild": "^0.28.2",
+    "obsidian": "^1.16.0",
     "typescript": "^5.9.3"
   }
 }

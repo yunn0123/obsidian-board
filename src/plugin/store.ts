@@ -1,0 +1,153 @@
+// 用 Obsidian Vault API 讀寫便條板（不直接碰檔案系統，Relay 才看得到變更）。
+import { App, normalizePath, TFile, TFolder } from "obsidian";
+import { applyPatch, Card, CardPatch, newCardDocument, nowIso, parseCard, serialize, Status, STATUSES } from "../core/card";
+import { plan, Plan, validateDependencies } from "../core/graph";
+import { BoardError, BUILTIN_PREFIXES, ID_RE, isHidden, nextId, validateDue, validateTypeName } from "../core/rules";
+
+export interface BoardCard extends Card {
+  file: TFile;
+  /** 所在類型資料夾名 */
+  folder: string;
+}
+
+export interface Problem {
+  path?: string;
+  message: string;
+}
+
+export interface Snapshot {
+  types: string[];
+  cards: BoardCard[];
+  byId: Map<string, BoardCard>;
+  plan: Plan;
+  problems: Problem[];
+}
+
+export interface NewCardInput {
+  title: string;
+  type: string;
+  id_prefix?: string;
+  assignee: string | null;
+  requester: string | null;
+  due: string | null;
+  depends_on: string[];
+  body?: string;
+}
+
+export class BoardStore {
+  constructor(private app: App, private folder: () => string) {}
+
+  get root(): string {
+    return normalizePath(this.folder() || "便條板");
+  }
+
+  /** path 是否屬於便條板上的某張便條紙（<board>/<type>/<x>.md）。 */
+  isCardPath(path: string): boolean {
+    const rel = this.relative(path);
+    if (rel === null) return false;
+    const parts = rel.split("/");
+    return parts.length === 2 && parts[1].endsWith(".md") && !isHidden(parts[0]) && !parts[1].startsWith(".");
+  }
+
+  relative(path: string): string | null {
+    const prefix = this.root + "/";
+    return path.startsWith(prefix) ? path.slice(prefix.length) : null;
+  }
+
+  async load(): Promise<Snapshot> {
+    const rootFolder = this.app.vault.getAbstractFileByPath(this.root);
+    const types: string[] = [];
+    const cards: BoardCard[] = [];
+    const problems: Problem[] = [];
+    if (!(rootFolder instanceof TFolder)) {
+      problems.push({ message: `找不到便條板資料夾「${this.root}」，請到設定確認路徑。` });
+    } else {
+      for (const child of rootFolder.children) {
+        if (!(child instanceof TFolder) || isHidden(child.name)) continue;
+        types.push(child.name);
+        for (const f of child.children) {
+          if (!(f instanceof TFile) || f.extension !== "md" || f.name.startsWith(".")) continue;
+          const text = await this.app.vault.cachedRead(f);
+          const { card } = parseCard(text, { id: f.basename, type: child.name });
+          for (const w of card.warnings) problems.push({ path: f.path, message: `${card.id}：${w}` });
+          cards.push({ ...card, file: f, folder: child.name });
+        }
+      }
+    }
+    const pref = Object.keys(BUILTIN_PREFIXES);
+    const rank = (t: string) => (pref.includes(t) ? pref.indexOf(t) : pref.length);
+    types.sort((a, b) => rank(a) - rank(b) || a.localeCompare(b, "zh-Hant"));
+    const byId = new Map<string, BoardCard>();
+    for (const c of cards) {
+      const prev = byId.get(c.id);
+      if (prev) problems.push({ path: c.file.path, message: `id ${c.id} 重複（${prev.file.path} 與 ${c.file.path}）` });
+      else byId.set(c.id, c);
+    }
+    return { types, cards, byId, plan: plan([...byId.values()]), problems };
+  }
+
+  /** 只改 frontmatter 中指定欄位，保留其它內容。 */
+  async patch(file: TFile, patch: CardPatch): Promise<void> {
+    await this.app.vault.process(file, (text) => {
+      const parsed = parseCard(text, { id: file.basename, type: file.parent?.name ?? "" });
+      applyPatch(parsed.doc, patch);
+      return serialize(parsed.doc, parsed.body);
+    });
+  }
+
+  /** 改狀態；改成 done 時填 done_at，離開 done 時清空。 */
+  async setStatus(card: BoardCard, status: Status): Promise<void> {
+    if (!STATUSES.includes(status)) return;
+    const patch: CardPatch = { status };
+    if (status === "done" && (card.status !== "done" || !card.done_at)) patch.done_at = nowIso();
+    if (status !== "done" && card.done_at) patch.done_at = null;
+    await this.patch(card.file, patch);
+  }
+
+  /**
+   * 在 Obsidian 裡手動改了 status 時補 done_at。只對「目前在這台編輯中的檔案」呼叫，
+   * 避免兩台電腦同時對同步進來的檔案寫入。
+   */
+  async fixDoneAt(file: TFile): Promise<boolean> {
+    const text = await this.app.vault.read(file);
+    const { card } = parseCard(text, { id: file.basename, type: file.parent?.name ?? "" });
+    if (card.status === "done" && !card.done_at) {
+      await this.patch(file, { done_at: nowIso() });
+      return true;
+    }
+    if (card.status !== "done" && card.done_at) {
+      await this.patch(file, { done_at: null });
+      return true;
+    }
+    return false;
+  }
+
+  async create(input: NewCardInput, snap: Snapshot): Promise<TFile> {
+    const type = input.type.trim();
+    validateTypeName(type);
+    validateDue(input.due);
+    if (!input.title.trim()) throw new BoardError("標題不可空白");
+    const all = snap.cards.map((c) => ({ id: c.id, folder: c.folder }));
+    const prefix = input.id_prefix?.trim() || undefined;
+    if (prefix && !ID_RE.test(prefix)) throw new BoardError("id 前綴只能用小寫英數與 -");
+    const id = nextId(all, type, prefix);
+    if (snap.byId.has(id)) throw new BoardError(`id ${id} 已存在`);
+    const created = nowIso();
+    const errs = validateDependencies([...snap.byId.values()], {
+      id, status: "todo", due: input.due, created, depends_on: input.depends_on,
+    });
+    if (errs.length) throw new BoardError(errs.join("；"));
+
+    const dir = normalizePath(`${this.root}/${type}`);
+    if (!(this.app.vault.getAbstractFileByPath(dir) instanceof TFolder)) await this.app.vault.createFolder(dir);
+    const path = normalizePath(`${dir}/${id}.md`);
+    if (this.app.vault.getAbstractFileByPath(path)) throw new BoardError(`檔案已存在：${path}`);
+    const doc = newCardDocument({
+      id, title: input.title.trim(), type, status: "todo",
+      assignee: input.assignee || null, requester: input.requester || null,
+      due: input.due || null, depends_on: input.depends_on, created, done_at: null, github: null,
+    });
+    const body = input.body ? (input.body.endsWith("\n") ? input.body : input.body + "\n") : "";
+    return this.app.vault.create(path, serialize(doc, body));
+  }
+}

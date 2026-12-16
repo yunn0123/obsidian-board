@@ -35,7 +35,7 @@ export interface Plan {
   blocked: StuckItem[];
   /** 永遠無法開始（循環、或依賴鏈上有不存在的 id）。也包含在 blocked 內。 */
   unorderable: string[];
-  /** 每個循環涉及的 id。 */
+  /** 每個循環涉及的 id，依依賴方向排列（a 依賴 b、b 依賴 c、c 依賴 a → [a, b, c]）。 */
   cycles: string[][];
   /** 依賴到不存在 id 的便條紙。 */
   missing: { id: string; missing: string[] }[];
@@ -54,6 +54,36 @@ export function compareNodes(a: GraphNode, b: GraphNode): number {
 
 function uniq<T>(xs: T[]): T[] {
   return [...new Set(xs)];
+}
+
+/** 在一個強連通分量內，從最小 id 出發沿 depends_on 找一條回到起點的路徑。 */
+function cyclePath(comp: string[], byId: Map<string, GraphNode>): string[] {
+  const inComp = new Set(comp);
+  const start = [...comp].sort()[0];
+  const seen = new Set<string>([start]);
+  const stack: { id: string; deps: string[]; i: number }[] = [];
+  const push = (id: string) =>
+    stack.push({ id, deps: uniq(byId.get(id)!.depends_on).filter((d) => inComp.has(d)).sort(), i: 0 });
+  push(start);
+  while (stack.length) {
+    const top = stack[stack.length - 1];
+    if (top.i >= top.deps.length) {
+      stack.pop();
+      continue;
+    }
+    const d = top.deps[top.i++];
+    if (d === start) return stack.map((f) => f.id);
+    if (!seen.has(d)) {
+      seen.add(d);
+      push(d);
+    }
+  }
+  return [...comp].sort(); // 理論上不會到這裡
+}
+
+/** 把循環路徑格式化為「a → b → c → a」。 */
+export function formatCycle(cycle: string[]): string {
+  return [...cycle, cycle[0]].join(" → ");
 }
 
 /** Tarjan SCC：回傳所有循環（大小 > 1 的強連通分量，或自我依賴）。 */
@@ -104,7 +134,7 @@ export function findCycles(nodes: GraphNode[]): string[][] {
           comp.push(w);
         } while (w !== frame.id);
         const selfLoop = comp.length === 1 && byId.get(comp[0])!.depends_on.includes(comp[0]);
-        if (comp.length > 1 || selfLoop) result.push(comp.sort());
+        if (comp.length > 1 || selfLoop) result.push(cyclePath(comp, byId));
       }
     }
   }
@@ -194,7 +224,7 @@ export function validateDependencies(nodes: GraphNode[], candidate: GraphNode): 
   }
   for (const cycle of findCycles(all)) {
     if (cycle.includes(candidate.id) && cycle.length > 1) {
-      errors.push(`會造成循環依賴：${cycle.join(" ↔ ")}`);
+      errors.push(`會造成循環依賴：${formatCycle(cycle)}`);
     }
   }
   return errors;

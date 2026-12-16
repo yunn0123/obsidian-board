@@ -1,0 +1,9 @@
+{
+  "id": "obsidian-board",
+  "name": "便條板 Obsidian Board",
+  "version": "0.2.0",
+  "minAppVersion": "1.5.0",
+  "description": "兩人共用的便條紙專案進度板：依類型分欄、依賴排序、誰在看哪張。",
+  "author": "obsidian-board",
+  "isDesktopOnly": false
+}

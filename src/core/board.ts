@@ -6,6 +6,9 @@ import {
   applyPatch, Card, CardPatch, GithubRef, newCardDocument, nowIso, parseCard, serialize, Status, STATUSES,
 } from "./card.js";
 import { plan, Plan, validateDependencies } from "./graph.js";
+import { BoardError, ID_RE, isHidden, nextId, validateDue, validateTypeName } from "./rules.js";
+
+export { BoardError, ID_RE, slugify, validateTypeName } from "./rules.js";
 
 export interface LoadedCard extends Card {
   /** 相對於便條板資料夾的路徑，例：程式開發/dev-012.md */
@@ -23,11 +26,6 @@ export interface BoardSnapshot {
   problems: Problem[];
 }
 
-export class BoardError extends Error {}
-
-export const ID_RE = /^[a-z0-9][a-z0-9-]*$/;
-const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
-
 /** 寫暫存檔再 rename，避免同步工具讀到寫一半的檔案。暫存檔以 . 開頭，Obsidian 不會顯示。 */
 export async function atomicWrite(file: string, content: string): Promise<void> {
   await fs.mkdir(path.dirname(file), { recursive: true });
@@ -39,25 +37,6 @@ export async function atomicWrite(file: string, content: string): Promise<void> 
     await fs.rm(tmp, { force: true });
     throw e;
   }
-}
-
-function isHidden(name: string) {
-  return name.startsWith(".") || name.startsWith("_");
-}
-
-export function validateTypeName(type: string): void {
-  if (!type.trim() || /[\\/:*?"<>|]/.test(type) || isHidden(type) || type !== type.trim()) {
-    throw new BoardError(`類型名稱「${type}」不合法（不可空白、不可含 / \\ : * ? " < > |、不可以 . 或 _ 開頭）`);
-  }
-}
-
-function validateDue(due: string | null | undefined) {
-  if (due && !DATE_RE.test(due)) throw new BoardError(`due 必須是 YYYY-MM-DD，收到「${due}」`);
-}
-
-/** 由類型名推一個預設 id 前綴（只有 ASCII 類型名才推得出來）。 */
-export function slugify(s: string): string {
-  return s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
 }
 
 export interface CreateInput {
@@ -146,25 +125,9 @@ export class Board {
     return { ...plan(cards), problems };
   }
 
-  /** 決定新便條紙的 id：<前綴>-<三位數流水號>。 */
+  /** 決定新便條紙的 id：<前綴>-<三位數流水號>（規則見 rules.ts）。 */
   nextId(cards: LoadedCard[], type: string, prefix?: string): string {
-    if (!prefix) {
-      // 沿用此類型資料夾內既有便條紙的前綴
-      const counts = new Map<string, number>();
-      for (const c of cards) {
-        if (!c.file.startsWith(type + "/")) continue;
-        const m = /^([a-z0-9-]+?)-\d+$/.exec(c.id);
-        if (m) counts.set(m[1], (counts.get(m[1]) ?? 0) + 1);
-      }
-      prefix = [...counts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? (slugify(type) || "card");
-    }
-    if (!ID_RE.test(prefix)) throw new BoardError(`id_prefix「${prefix}」只能用小寫英數與 -`);
-    let max = 0;
-    for (const c of cards) {
-      const m = new RegExp(`^${prefix}-(\\d+)$`).exec(c.id);
-      if (m) max = Math.max(max, Number(m[1]));
-    }
-    return `${prefix}-${String(max + 1).padStart(3, "0")}`;
+    return nextId(cards.map((c) => ({ id: c.id, folder: c.file.split("/")[0] })), type, prefix);
   }
 
   async create(input: CreateInput): Promise<LoadedCard> {

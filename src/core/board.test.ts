@@ -21,7 +21,9 @@ test("create：自動 id、寫入正確資料夾、沿用前綴", async () => {
   const c = await board.create({ title: "API", type: "dev stuff" });
   assert.equal(c.id, "dev-stuff-001");
   const d = await board.create({ title: "審查", type: "審查處理" });
-  assert.equal(d.id, "card-001");
+  assert.equal(d.id, "review-001");
+  const e = await board.create({ title: "新類型", type: "法務" });
+  assert.equal(e.id, "card-001");
   const text = await fs.readFile(path.join(dir, "設計/design-001.md"), "utf8");
   assert.match(text, /^---\nid: design-001\ntitle: 設計稿\ntype: 設計\nstatus: todo\n/);
   // 沒有殘留暫存檔

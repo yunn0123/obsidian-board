@@ -3,8 +3,10 @@
 兩人共用的 Obsidian 便條紙專案進度板：便條紙格式、MCP server、Obsidian plugin。
 
 - 同步：Obsidian 的 [Relay](https://relay.md) plugin 同步一個共享資料夾（預設 `便條板/`）。本專案不處理同步。
-- 第一階段（本 repo 目前內容）：便條紙格式、共用核心（TypeScript）、MCP server，讓 Claude Code / Codex 能讀寫便條板。
-- 第二階段：Obsidian plugin（便條板畫面），會共用 `src/core/`。
+- 第一階段：便條紙格式、共用核心（TypeScript）、MCP server，讓 Claude Code / Codex 能讀寫便條板。
+- 第二階段：Obsidian plugin（便條板畫面），共用 `src/core/`。
+
+![依類型分欄](docs/screenshots/columns-light.png)
 
 便條紙格式見 **[docs/format.md](docs/format.md)**。
 
@@ -14,10 +16,14 @@
 docs/format.md          便條紙格式規格（plugin 也照這份）
 src/core/card.ts        解析／寫回 frontmatter（保留未知欄位、註解、內文）
 src/core/graph.ts       依賴圖：Kahn 拓撲排序、循環偵測、缺少的依賴
-src/core/board.ts       便條板資料夾讀寫（原子寫入、id 編號、建立／編輯／完成）
+src/core/rules.ts       id 編號（含內建類型前綴）、名稱/日期檢查、截止日狀態
+src/core/board.ts       便條板資料夾讀寫（Node fs，給 MCP 用；原子寫入、建立／編輯／完成）
 src/core/*.test.ts      單元測試（node:test）
 src/mcp/server.ts       MCP server（stdio）
 src/scripts/smoke.ts    端對端測試：暫存 vault + MCP SDK client 呼叫每個 tool
+src/plugin/             Obsidian plugin（main / view / modal / store / presence / styles.css / manifest.json）
+scripts/build-plugin.mjs   esbuild 打包 plugin → dist/plugin/
+scripts/install-plugin.mjs 把 dist/plugin 複製到 vault 的 .obsidian/plugins/obsidian-board/
 ```
 
 ## 安裝與 build
@@ -28,7 +34,7 @@ src/scripts/smoke.ts    端對端測試：暫存 vault + MCP SDK client 呼叫�
 git clone <這個 repo> obsidian-board     # 或直接複製資料夾過去
 cd obsidian-board
 npm install
-npm run build        # 產生 dist/
+npm run build        # 產生 dist/mcp/server.js（MCP）與 dist/plugin/{main.js,manifest.json,styles.css}（plugin）
 npm test             # 單元測試
 npm run smoke        # 啟動 MCP server，用 client 呼叫每個 tool 一次（用暫存資料夾，不碰你的 vault）
 ```
@@ -86,7 +92,53 @@ args = ["/絕對路徑/obsidian-board/dist/mcp/server.js", "--vault", "/絕對�
 
 > Windows：路徑用正斜線（`C:/Users/me/MyVault`）或在 TOML 裡把 `\` 寫成 `\\`。
 
-## Tools
+## Obsidian plugin（便條板畫面）
+
+### 安裝
+
+```sh
+npm run build
+npm run install-plugin -- --vault "/絕對路徑/MyVault"
+# 可加：--board posts/便條板（vault 內的便條板資料夾）  --name A（我的名字）
+```
+
+- `--vault` 可以給 vault 本身，也可以給 vault 裡的子資料夾（例 `/Users/me/Documents/projects/posts`）：腳本會往上找有 `.obsidian` 的那層當 vault，並把便條板資料夾預設為 `<子資料夾>/便條板`。
+- 只會寫 `<vault>/.obsidian/plugins/obsidian-board/`（main.js、manifest.json、styles.css、data.json）。已有 data.json 時不會覆蓋你改過的設定。
+- 更新 plugin：重跑上面兩行，再到 Obsidian 設定把 plugin 關掉再打開（或重開 Obsidian）。
+
+### 在 Obsidian 啟用
+
+1. 設定 → 第三方外掛（Community plugins）→ 若顯示「受限模式」，按「關閉」/「開啟社群外掛」。
+2. 「已安裝外掛程式」旁按重新整理，找到「便條板 Obsidian Board」並打開開關。
+3. 同頁點 plugin 的設定（齒輪）：
+   - **便條板資料夾**：vault 內路徑，例 `便條板` 或 `posts/便條板`，要和 Relay 共享的資料夾一致。
+   - **我的名字**：和 assignee / requester 的寫法一致（例 `A`）。不填就不會顯示／寫入「誰在看哪張」。
+4. 左側 ribbon 的便利貼圖示，或命令面板（Cmd/Ctrl+P）「便條板: 開啟便條板」。
+
+### 使用
+
+| 功能 | 說明 |
+|---|---|
+| 依類型分欄 | 每個類型資料夾一欄、一個顏色；欄內依拓撲順序由上到下；完成的收在欄底「已完成」 |
+| 可以先做 | 一條清單：可以開始的在上（依層級、due、created），等待中的變灰並寫「等待：design-001…」，已完成收起來 |
+| 卡片 | title、id、負責人、提出人、截止日（3 天內「快到期」橘色、過期紅底）、依賴數、「A 在看」；指派給我的卡有外框 |
+| 點卡片 | 在新分頁開啟該 md 檔 |
+| 待辦/進行中/完成 按鈕 | 直接改 status；改成完成會填 `done_at`，改回來會清掉 |
+| 新增便條紙 | 標題、類型（既有、內建或新類型＋前綴）、負責人、提出人（預設我的名字）、截止日、依賴（可篩選勾選）；id 規則與依賴／循環檢查和 MCP 相同 |
+| 警告列 | 循環依賴（`a → b → c → a`）、依賴不存在、id 重複、frontmatter 壞掉 |
+| 只看指派給我 | 只顯示 assignee = 我的名字 的卡 |
+| 自動更新 | 便條板資料夾內任何檔案變動（自己改、MCP 從外部寫入、Relay 同步進來）都會重新整理畫面 |
+| 誰在看哪張 | 寫 `_presence/<我的名字>.md`（開檔時 + 每 30 秒），讀別人的；2 分鐘沒更新視為離線。格式見 docs/format.md |
+
+在 Obsidian 編輯器／屬性面板手動把 status 改成 done 時，plugin 也會補上 `done_at`（只對你目前正在編輯的檔案做，避免兩台電腦同時寫同一個同步進來的檔案）。
+
+### 截圖
+
+| 依類型分欄（深色） | 可以先做 | 新增便條紙 |
+|---|---|---|
+| ![](docs/screenshots/columns-dark.png) | ![](docs/screenshots/ready-light.png) | ![](docs/screenshots/create-modal.png) |
+
+## MCP tools
 
 | tool | 作用 |
 |---|---|
@@ -111,13 +163,15 @@ args = ["/絕對路徑/obsidian-board/dist/mcp/server.js", "--vault", "/絕對�
 2. **修改**：在甲呼叫 `edit_card` 改 title 和內文。→ 乙的檔案內容跟著變。
 3. **Obsidian 沒開著時修改**：甲關掉 Obsidian，呼叫 `finish_card`，再打開 Obsidian。→ 乙是否收到 `status: done`。（Relay 可能只在 Obsidian 開著時監看變更，這步驗證離線修改會不會在下次開啟時補同步。）
 4. **搬檔**：在甲呼叫 `edit_card` 把某張卡的 `type` 改成別的類型。→ 乙那邊舊路徑消失、新資料夾出現該檔，沒有留下重複檔。
-5. **暫存檔**：檢查乙的 `便條板/` 底下沒有出現 `.xxx.tmp` 檔（Obsidian 預設不顯示 `.` 開頭的檔，可在檔案總管／Finder 看）。
-6. **反向**：在乙的 Obsidian 手動改某張卡的 status，甲呼叫 `get_card` 應讀到新值（這個方向是正常 Relay 同步，應該沒問題）。
+5. **presence**：兩台都在 plugin 設定填好不同的「我的名字」，甲開啟某張卡 → 乙的便條板在 30 秒～1 分鐘內出現「甲 在看」，`便條板/_presence/` 底下兩個檔都有同步。
+6. **暫存檔**：檢查乙的 `便條板/` 底下沒有出現 `.xxx.tmp` 檔（Obsidian 預設不顯示 `.` 開頭的檔，可在檔案總管／Finder 看）。
+7. **反向**：在乙的 Obsidian 手動改某張卡的 status，甲呼叫 `get_card` 應讀到新值（這個方向是正常 Relay 同步，應該沒問題）。
 
 若 1/2 失敗（外部修改不會同步），回報後我們可改成：MCP 寫檔後透過 Obsidian 的 URI / Local REST API 讓 Obsidian 自己寫，或請使用者在 Obsidian 裡觸發重新掃描。
 
 ## 已知限制
 
 - 兩人同時改同一張卡時，以 Relay 的合併結果為準；MCP 寫檔前會重新讀檔，只改指定欄位，盡量縮小衝突範圍。
-- 在 Obsidian 裡手動把 `status` 改成 `done` 不會自動填 `done_at`（第二階段 plugin 會處理）。
+- 手動改 status 補 `done_at` 需要 plugin 開著；在 Obsidian 以外（例如直接用文字編輯器）手動改不會補。
+- presence 用各自電腦的時鐘判斷 2 分鐘，兩台電腦時間差太多會誤判離線。
 - 每次呼叫都重新掃整個便條板資料夾，幾百張卡沒問題；上千張再考慮快取。

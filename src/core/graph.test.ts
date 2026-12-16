@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { findCycles, GraphNode, plan, validateDependencies } from "./graph.js";
+import { findCycles, formatCycle, GraphNode, plan, validateDependencies } from "./graph.js";
 
 const n = (id: string, depends_on: string[] = [], extra: Partial<GraphNode> = {}): GraphNode => ({
   id, status: "todo", due: null, created: "2026-01-01", depends_on, ...extra,
@@ -28,7 +28,8 @@ test("多層依賴的完整順序", () => {
 
 test("循環：回報涉及的 id，循環與下游都列為 unorderable", () => {
   const p = plan([n("a", ["c"]), n("b", ["a"]), n("c", ["b"]), n("d", ["a"]), n("e")]);
-  assert.deepEqual(p.cycles, [["a", "b", "c"]]);
+  assert.deepEqual(p.cycles, [["a", "c", "b"]]);
+  assert.equal(formatCycle(p.cycles[0]), "a → c → b → a");
   assert.deepEqual(p.ready, ["e"]);
   assert.deepEqual(new Set(p.unorderable), new Set(["a", "b", "c", "d"]));
   assert.equal(p.blocked.find((b) => b.id === "d")!.in_cycle, false);
@@ -58,11 +59,16 @@ test("validateDependencies：缺少、自我依賴、會造成循環", () => {
   assert.deepEqual(validateDependencies(nodes, n("c", ["b"])), []);
   assert.match(validateDependencies(nodes, n("c", ["zzz"]))[0], /不存在：zzz/);
   assert.match(validateDependencies(nodes, n("a", ["a"])).join(), /不能依賴自己/);
-  assert.match(validateDependencies(nodes, n("a", ["b"])).join(), /循環依賴：a ↔ b/);
+  assert.match(validateDependencies(nodes, n("a", ["b"])).join(), /循環依賴：a → b → a/);
 });
 
 test("長依賴鏈不爆 stack", () => {
   const nodes = Array.from({ length: 20000 }, (_, i) => n(`k${i}`, i ? [`k${i - 1}`] : []));
   assert.deepEqual(findCycles(nodes), []);
   assert.equal(plan(nodes).order.length, 20000);
+});
+
+test("循環路徑依依賴方向，三張以上", () => {
+  const cycles = findCycles([n("b", ["c"]), n("a", ["b"]), n("c", ["a"]), n("x", ["a"])]);
+  assert.deepEqual(cycles.map(formatCycle), ["a → b → c → a"]);
 });
