@@ -4,6 +4,8 @@ import { App, Component, EventRef, Keymap, MarkdownRenderer, Modal, Notice, setI
 import { CardPatch, nowIso, parseCard, Status, STATUSES } from "../core/card";
 import { parseComments, relativeTime, stripComments } from "../core/comments";
 import { validateDependencies } from "../core/graph";
+import { extractImages, isImagePath, stripImageEmbeds } from "../core/images";
+import { acceptImages, Lightbox, pickImages, renderMissing, renderThumb, resolveImage } from "./images";
 import { BoardError, dueState, todayLocal, validateDue } from "../core/rules";
 import type BoardPlugin from "./main";
 import { personSetting, renderDepPicker } from "./modal";
@@ -35,6 +37,8 @@ export class CardModal extends Modal {
   private commentDraft = "";
   private sendingComment = false;
   private focusComment = false;
+  /** 自己正在存圖片：vault 的 create 事件不要重畫（否則輸入框被換掉，插入的連結會掉） */
+  private savingImages = 0;
 
   constructor(app: App, private plugin: BoardPlugin, private file: TFile) {
     super(app);
@@ -58,6 +62,13 @@ export class CardModal extends Modal {
           new Notice("這張便條紙已被刪除");
           this.forceClose();
         }
+      }),
+      // 圖片同步進來／被刪：檢視模式重畫（佔位換成圖片）
+      v.on("create", (f) => {
+        if (!this.draft && !this.savingImages && isImagePath(f.path)) void this.reload();
+      }),
+      v.on("delete", (f) => {
+        if (f !== this.file && !this.draft && isImagePath(f.path)) void this.reload();
       }),
       v.on("rename", (f) => {
         if (f === this.file && this.plugin.store.isCardPath(f.path)) void this.reload();
@@ -209,6 +220,7 @@ export class CardModal extends Modal {
         this.close();
         void this.app.workspace.openLinkText(href, this.file.path, Keymap.isModEvent(evt) || "tab");
       });
+      this.wireBodyImages(body, mainBody);
     } else body.createDiv({ cls: "ob-empty", text: "（沒有內文）" });
 
     this.renderComments(el, c);
@@ -229,6 +241,58 @@ export class CardModal extends Modal {
     );
   }
 
+  // ---------- 圖片 ----------
+
+  /** 這張便條紙所有圖片（內文 + 留言，依出現順序）；lightbox 左右切換用。 */
+  private allImages(): string[] {
+    return extractImages(this.card?.body ?? "");
+  }
+
+  private openLightbox(link: string) {
+    const all = this.allImages();
+    new Lightbox(this.app, all, this.file.path, Math.max(0, all.indexOf(link))).open();
+  }
+
+  /** 內文渲染後：找不到的圖片換成「尚未同步」佔位；點圖片開 lightbox。 */
+  private wireBodyImages(body: HTMLElement, markdown: string) {
+    const links = extractImages(markdown);
+    const byUrl = new Map<string, string>();
+    for (const l of links) {
+      const f = resolveImage(this.app, l, this.file.path);
+      if (f) byUrl.set(this.app.vault.getResourcePath(f).split("?")[0], l);
+    }
+    const fixMissing = () => {
+      body.querySelectorAll<HTMLElement>(".internal-embed[src]").forEach((e) => {
+        const src = e.getAttribute("src") ?? "";
+        if (!isImagePath(src) || resolveImage(this.app, src, this.file.path) || e.hasClass("ob-img-missing")) return;
+        const ph = renderMissing(createDiv(), src, "ob-body-missing");
+        ph.onclick = () => this.openLightbox(links.find((l) => l === src.split("|")[0]) ?? src);
+        e.replaceWith(ph);
+      });
+    };
+    // 嵌入是非同步載入的：渲染完與下一個 frame 各檢查一次
+    window.setTimeout(fixMissing, 0);
+    window.setTimeout(fixMissing, 300);
+    body.addEventListener(
+      "error",
+      (evt) => {
+        const img = evt.target as HTMLElement;
+        if (img.tagName !== "IMG") return;
+        img.replaceWith(renderMissing(createDiv(), img.getAttribute("alt") ?? "", "ob-body-missing"));
+      },
+      true,
+    );
+    body.addEventListener("click", (evt) => {
+      const img = (evt.target as HTMLElement).closest("img");
+      if (!img) return;
+      const link = byUrl.get((img.getAttribute("src") ?? "").split("?")[0]);
+      if (!link) return;
+      evt.preventDefault();
+      evt.stopPropagation();
+      this.openLightbox(link);
+    });
+  }
+
   // ---------- 留言 ----------
 
   /** 留言舊→新（和檔案順序一樣，像聊天室：最新的在最下面、緊貼輸入框）。 */
@@ -247,7 +311,13 @@ export class CardModal extends Modal {
       head.createSpan({ cls: "ob-comment-author", text: m.author });
       const t = head.createSpan({ cls: "ob-comment-time", text: relativeTime(m.at) });
       setTooltip(t, m.at, { delay: 300 });
-      bubble.createDiv({ cls: "ob-comment-text", text: m.text });
+      const text = stripImageEmbeds(m.text);
+      if (text) bubble.createDiv({ cls: "ob-comment-text", text });
+      const imgs = extractImages(m.text);
+      if (imgs.length) {
+        const strip = bubble.createDiv("ob-comment-thumbs");
+        for (const l of imgs) renderThumb(strip, this.app, l, this.file.path, "ob-comment-thumb", () => this.openLightbox(l));
+      }
     }
 
     const me = this.plugin.settings.myName.trim();
@@ -260,12 +330,27 @@ export class CardModal extends Modal {
     });
     input.disabled = !me;
     input.value = this.commentDraft;
+    const attach = form.createEl("button", { cls: "clickable-icon ob-attach", attr: { "aria-label": "附加圖片（也可以貼上或拖曳）" } });
+    setIcon(attach, "image-plus");
+    attach.disabled = !me;
     const send = form.createEl("button", { cls: "mod-cta", text: "送出" });
     const sync = () => (send.disabled = !me || !input.value.trim() || this.sendingComment);
     input.oninput = () => {
       this.commentDraft = input.value;
       sync();
     };
+    const { insertFiles } = acceptImages(
+      this.app,
+      input,
+      () => this.file.path,
+      (v) => {
+        this.commentDraft = v;
+        sync();
+      },
+      " ",
+      (b) => (this.savingImages += b ? 1 : -1),
+    );
+    attach.onclick = async () => insertFiles(await pickImages(attach.doc));
     const submit = async () => {
       const text = input.value.trim();
       if (!me || !text || this.sendingComment) return;
@@ -291,12 +376,13 @@ export class CardModal extends Modal {
     };
     send.onclick = () => void submit();
     sync();
+    // 像聊天室：預設捲到最新一則（圖片載入後高度會變，再捲一次）
+    const toBottom = () => (list.scrollTop = list.scrollHeight);
+    window.setTimeout(toBottom, 0);
+    list.querySelectorAll("img").forEach((img) => img.addEventListener("load", toBottom, { once: true }));
     if (this.focusComment) {
       this.focusComment = false;
-      window.setTimeout(() => {
-        input.focus();
-        list.scrollTop = list.scrollHeight;
-      }, 0);
+      window.setTimeout(() => input.focus(), 0);
     }
   }
 
@@ -356,10 +442,16 @@ export class CardModal extends Modal {
     });
     renderDepPicker(el, [...snap.byId.values()], d.deps, c.id);
 
-    el.createDiv({ cls: "ob-cm-label", text: "內文（Markdown）" });
-    const ta = el.createEl("textarea", { cls: "ob-cm-textarea" });
+    const label = el.createDiv({ cls: "ob-cm-label ob-cm-body-label" });
+    label.createSpan({ text: "內文（Markdown）" });
+    const attach = label.createEl("button", { cls: "ob-attach-text" });
+    setIcon(attach.createSpan("ob-btn-icon"), "image-plus");
+    attach.createSpan({ text: "附加圖片" });
+    const ta = el.createEl("textarea", { cls: "ob-cm-textarea", attr: { placeholder: "可以直接貼上或拖曳圖片" } });
     ta.value = d.body;
     ta.oninput = () => (d.body = ta.value);
+    const { insertFiles } = acceptImages(this.app, ta, () => this.file.path, (v) => (d.body = v), "\n");
+    attach.onclick = async () => insertFiles(await pickImages(attach.doc));
     window.setTimeout(() => ta.focus(), 0);
 
     const err = el.createDiv("ob-modal-error");

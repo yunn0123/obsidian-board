@@ -1,4 +1,5 @@
 import { AbstractInputSuggest, App, debounce, Plugin, PluginSettingTab, Setting, TAbstractFile, TFile } from "obsidian";
+import { isImagePath } from "../core/images";
 import { AvatarOptions, avatarImage, renderAvatar } from "./avatar";
 import { CardModal } from "./card-modal";
 import { CreateCardModal } from "./modal";
@@ -13,9 +14,11 @@ export interface BoardSettings {
   onlyMine: boolean;
   /** 名字 → 頭像圖片（vault 內路徑）。只存在 plugin 設定，不寫進便條紙。 */
   avatars: Record<string, string>;
+  /** 卡片上顯示第一張圖片的縮圖 */
+  showThumbnails: boolean;
 }
 
-const DEFAULTS: BoardSettings = { boardFolder: "便條板", myName: "", mode: "columns", onlyMine: false, avatars: {} };
+const DEFAULTS: BoardSettings = { boardFolder: "便條板", myName: "", mode: "columns", onlyMine: false, avatars: {}, showThumbnails: true };
 
 export default class BoardPlugin extends Plugin {
   settings!: BoardSettings;
@@ -41,6 +44,8 @@ export default class BoardPlugin extends Plugin {
         if (!p) continue;
         if (this.presence.isPresencePath(p)) refreshPresence();
         else if (p === this.store.root || p.startsWith(this.store.root + "/")) refreshAll();
+        // 附件資料夾可能在便條板外：圖片同步進來／刪掉時也重畫，「尚未同步」的佔位才會換成圖片
+        else if (isImagePath(p)) refreshAll();
       }
     };
     this.registerEvent(this.app.vault.on("create", (f) => onChange(f)));
@@ -171,6 +176,16 @@ class BoardSettingTab extends PluginSettingTab {
           this.plugin.refreshViews();
         }),
       );
+    new Setting(containerEl)
+      .setName("卡片顯示圖片縮圖")
+      .setDesc("便條紙內文或留言有圖片時，在卡片上顯示第一張的小縮圖。")
+      .addToggle((t) =>
+        t.setValue(this.plugin.settings.showThumbnails).onChange(async (v) => {
+          this.plugin.settings.showThumbnails = v;
+          await this.plugin.saveSettings();
+          this.plugin.refreshViews();
+        }),
+      );
     void this.renderAvatars(containerEl.createDiv());
   }
 
@@ -217,7 +232,6 @@ class BoardSettingTab extends PluginSettingTab {
   }
 }
 
-const IMAGE_EXT = new Set(["png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "avif"]);
 
 /** 輸入框下拉建議 vault 內的圖片。 */
 class ImageSuggest extends AbstractInputSuggest<TFile> {
@@ -228,7 +242,7 @@ class ImageSuggest extends AbstractInputSuggest<TFile> {
     const query = q.trim().toLowerCase();
     return this.app.vault
       .getFiles()
-      .filter((f) => IMAGE_EXT.has(f.extension.toLowerCase()) && f.path.toLowerCase().includes(query))
+      .filter((f) => isImagePath(f.path) && f.path.toLowerCase().includes(query))
       .slice(0, 50);
   }
   renderSuggestion(f: TFile, el: HTMLElement) {

@@ -2,8 +2,10 @@ import { ItemView, Keymap, setIcon, setTooltip, WorkspaceLeaf } from "obsidian";
 import { Status, STATUSES } from "../core/card";
 import { latestComment, parseComments, relativeTime } from "../core/comments";
 import { formatCycle } from "../core/graph";
+import { extractImages, stripImageEmbeds } from "../core/images";
 import { dueState, todayLocal } from "../core/rules";
 import type BoardPlugin from "./main";
+import { Lightbox, renderThumb } from "./images";
 import { PresenceEntry } from "./presence";
 import { BoardCard, Snapshot } from "./store";
 
@@ -302,6 +304,15 @@ export class BoardView extends ItemView {
       void this.app.workspace.getLeaf("tab").openFile(c.file);
     };
 
+    // 第一張圖的縮圖（可在設定關掉）；點了開 lightbox
+    const images = extractImages(c.body);
+    if (images.length && this.plugin.settings.showThumbnails) {
+      renderThumb(card, this.app, images[0], c.file.path, "ob-card-thumb", () =>
+        new Lightbox(this.app, images, c.file.path, 0).open(),
+      );
+      if (images.length > 1) card.querySelector(".ob-card-thumb")?.createSpan({ cls: "ob-thumb-count", text: `${images.length}` });
+    }
+
     const main = card.createDiv("ob-card-main");
     const top = main.createDiv("ob-card-top");
     top.createSpan({ cls: "ob-id", text: c.id });
@@ -322,7 +333,9 @@ export class BoardView extends ItemView {
     if (last) {
       const lc = main.createDiv("ob-last-comment");
       this.plugin.avatar(lc, last.author, { size: "xs", tooltip: last.author });
-      lc.createSpan({ cls: "ob-lc-text", text: last.text });
+      const lcText = stripImageEmbeds(last.text);
+      if (extractImages(last.text).length) setIcon(lc.createSpan("ob-field-icon ob-lc-img"), "image");
+      lc.createSpan({ cls: "ob-lc-text", text: lcText || "傳了圖片" });
       const t = lc.createSpan({ cls: "ob-lc-time", text: relativeTime(last.at) });
       setTooltip(t, last.at, { delay: 300 });
     }

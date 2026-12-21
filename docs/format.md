@@ -74,6 +74,14 @@ github: {repo: owner/app, pr: 12, commit: abc1234}
 - 寫入方式：plugin 用 `vault.process` 讀最新內容後只加一行；MCP `add_comment` 重新讀檔後加一行再原子寫入。frontmatter 與其它內文都不動。
 - plugin 的彈出視窗會把這個區塊從「內文」拿掉，改在下方的「留言」區顯示；編輯模式的內文文字框仍看得到整段，可以直接手改。
 
+## 圖片
+
+內文和留言裡用 Obsidian 的嵌入語法放圖片：`![[Pasted image 20261221164517.png]]`、`![[附件/flow.png|300]]`，或 Markdown 的 `![說明](附件/a.png)`。圖片檔本身照 Obsidian「新附件的預設位置」設定存放，不在便條紙裡。
+
+- 支援 png、jpg/jpeg、gif、webp、svg、bmp、avif；`http(s)://` 的網路圖片不當成附件。
+- 留言一樣是一行：`- 小安 · 2026-12-21 16:45 · 首頁 mockup ![[Pasted image 20261221164517.png]]`。
+- plugin 在卡片上顯示「第一張」：依內文到留言的出現順序。
+
 ## id 規則
 
 `<前綴>-<三位數流水號>`，全部小寫英數與 `-`。

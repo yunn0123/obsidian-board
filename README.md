@@ -18,6 +18,7 @@ src/core/card.ts        解析／寫回 frontmatter（保留未知欄位、註�
 src/core/graph.ts       依賴圖：Kahn 拓撲排序、循環偵測、缺少的依賴
 src/core/avatar.ts      頭像的名字首字與顏色
 src/core/comments.ts    留言（內文的「## 留言」區塊）解析與新增
+src/core/images.ts      內文／留言裡的圖片連結解析
 src/core/rules.ts       id 編號（含內建類型前綴）、名稱/日期檢查、截止日狀態
 src/core/board.ts       便條板資料夾讀寫（Node fs，給 MCP 用；原子寫入、建立／編輯／完成）
 src/core/*.test.ts      單元測試（node:test）
@@ -134,6 +135,8 @@ npm run install-plugin -- --vault "/絕對路徑/MyVault"
 | 只看指派給我 | 只顯示 assignee = 我的名字 的卡 |
 | 自動更新 | 便條板資料夾內任何檔案變動（自己改、MCP 從外部寫入、Relay 同步進來）都會重新整理畫面 |
 | 留言 | 卡片顯示最新一則（作者頭像＋截斷內容＋「2 小時前」），沒有留言就不顯示。彈出視窗列出全部留言（舊→新，最新的在最下面、貼著輸入框），底部輸入框 Enter 送出，作者是設定裡的「我的名字」。用 `vault.process` 只在留言區塊最後加一行，對方同時改檔不會被蓋掉；正在打字時對方的修改同步進來，草稿也會保留。格式見 docs/format.md |
+| 圖片 | 彈出視窗的留言輸入框、編輯模式的內文都可以**貼上（Cmd/Ctrl+V）或拖曳**圖片，也有「附加圖片」按鈕。圖片用 Obsidian API 存進 vault，**依你在「設定 → 檔案與連結 → 新附件的預設位置」的設定**放（`getAvailablePathForAttachment` + `createBinary`），內文／留言插入 `![[檔名]]`（依你的連結格式設定） |
+| 圖片縮圖與預覽 | 卡片顯示第一張圖的縮圖（固定高度、裁切填滿；多張時右下角顯示張數），可在 plugin 設定關掉。點縮圖、彈出視窗內文裡的圖片、留言的小縮圖都會開 lightbox：放大、←／→ 切換同張便條紙的所有圖片、Esc 關閉（只關 lightbox）。圖片找不到（例如對方還沒同步到）時顯示「圖片尚未同步」佔位，檔案同步進來後自動換成圖片 |
 | 線上 | 工具列右邊顯示線上的人的頭像（右下小綠點） |
 | 誰在看哪張 | 寫 `_presence/<我的名字>.md`（開檔或開便條紙視窗時 + 每 30 秒），讀別人的；2 分鐘沒更新視為離線。格式見 docs/format.md |
 
@@ -155,6 +158,10 @@ npm run install-plugin -- --vault "/絕對路徑/MyVault"
 | 可以先做：hover 依賴 | ![](docs/screenshots/ready-deps-popover-light.png) | ![](docs/screenshots/ready-deps-popover-dark.png) |
 | 卡片：最新一則留言 | ![](docs/screenshots/card-last-comment-light.png) | ![](docs/screenshots/card-last-comment-dark.png) |
 | 彈出視窗：留言 | ![](docs/screenshots/card-comments-light.png) | ![](docs/screenshots/card-comments-dark.png) |
+| 卡片：圖片縮圖 | ![](docs/screenshots/card-thumbs-light.png) | ![](docs/screenshots/card-thumbs-dark.png) |
+| 彈出視窗：內文圖片 | ![](docs/screenshots/card-images-light.png) | ![](docs/screenshots/card-images-dark.png) |
+| lightbox | ![](docs/screenshots/lightbox-light.png) | ![](docs/screenshots/lightbox-dark.png) |
+| 圖片尚未同步 | ![](docs/screenshots/image-missing-light.png) | ![](docs/screenshots/image-missing-dark.png) |
 | 設定（頭像） | ![](docs/screenshots/settings-light.png) | ![](docs/screenshots/settings-dark.png) |
 
 ## MCP tools
@@ -190,6 +197,8 @@ npm run install-plugin -- --vault "/絕對路徑/MyVault"
 若 1/2 失敗（外部修改不會同步），回報後我們可改成：MCP 寫檔後透過 Obsidian 的 URI / Local REST API 讓 Obsidian 自己寫，或請使用者在 Obsidian 裡觸發重新掃描。
 
 ## 已知限制
+
+- **Relay 免費方案不同步附件**：圖片在你這邊看得到，對方那邊只會看到「圖片尚未同步」的佔位（文字、留言照常同步）。要讓對方也看到圖片，需要 Relay 有附件同步的方案，並且把附件資料夾放在 Relay 共享的資料夾裡面（例如「設定 → 檔案與連結 → 新附件的預設位置」選「目前檔案所在資料夾下的子資料夾」），否則圖片存在共享範圍外，怎樣都不會同步。
 
 - 兩人同時改同一張卡時，以 Relay 的合併結果為準；MCP 寫檔前會重新讀檔，只改指定欄位，盡量縮小衝突範圍。
 - 手動改 status 補 `done_at` 需要 plugin 開著；在 Obsidian 以外（例如直接用文字編輯器）手動改不會補。
