@@ -1,5 +1,7 @@
 import { AbstractInputSuggest, App, debounce, Plugin, PluginSettingTab, Setting, TAbstractFile, TFile } from "obsidian";
+import { CardState, CHANGE_KINDS, ChangeKind } from "../core/changes";
 import { isImagePath } from "../core/images";
+import { BoardNotification, KIND_LABEL, NOTIFY_DEFAULTS, Notifier, NotifySettings } from "./notify";
 import { AvatarOptions, avatarImage, renderAvatar } from "./avatar";
 import { CardModal } from "./card-modal";
 import { CreateCardModal } from "./modal";
@@ -16,19 +18,29 @@ export interface BoardSettings {
   avatars: Record<string, string>;
   /** 卡片上顯示第一張圖片的縮圖 */
   showThumbnails: boolean;
+  notify: NotifySettings;
+  /** 通知清單（新→舊）與已讀狀態 */
+  notifications: BoardNotification[];
+  /** 上次看過的每張便條紙狀態（id → 精簡狀態）；null = 還沒有基準 */
+  lastSeen: Record<string, CardState> | null;
 }
 
-const DEFAULTS: BoardSettings = { boardFolder: "便條板", myName: "", mode: "columns", onlyMine: false, avatars: {}, showThumbnails: true };
+const DEFAULTS: BoardSettings = { boardFolder: "便條板", myName: "", mode: "columns", onlyMine: false, avatars: {}, showThumbnails: true,
+  notify: NOTIFY_DEFAULTS, notifications: [], lastSeen: null,
+};
 
 export default class BoardPlugin extends Plugin {
   settings!: BoardSettings;
   store!: BoardStore;
   presence!: Presence;
+  notifier!: Notifier;
 
   async onload() {
     await this.loadSettings();
     this.store = new BoardStore(this.app, () => this.settings.boardFolder);
     this.presence = new Presence(this.app, () => this.store.root, () => this.settings.myName);
+    this.notifier = new Notifier(this);
+    this.store.onLocalWrite = (path, content) => this.notifier.markLocal(path, content);
 
     this.registerView(VIEW_TYPE, (leaf) => new BoardView(leaf, this));
     this.addRibbonIcon("sticky-note", "開啟便條板", () => this.activateView());
@@ -48,12 +60,16 @@ export default class BoardPlugin extends Plugin {
         else if (isImagePath(p)) refreshAll();
       }
     };
-    this.registerEvent(this.app.vault.on("create", (f) => onChange(f)));
+    const maybeNotify = (f: TAbstractFile) => {
+      if (f instanceof TFile && this.store.isCardPath(f.path)) void this.notifier.onCardFile(f);
+    };
+    this.registerEvent(this.app.vault.on("create", (f) => (onChange(f), maybeNotify(f))));
     this.registerEvent(this.app.vault.on("delete", (f) => onChange(f)));
     this.registerEvent(this.app.vault.on("rename", (f, old) => onChange(f, old)));
     this.registerEvent(
       this.app.vault.on("modify", (f) => {
         onChange(f);
+        maybeNotify(f);
         if (f instanceof TFile) this.maybeFixDoneAt(f);
       }),
     );
@@ -62,7 +78,13 @@ export default class BoardPlugin extends Plugin {
     this.registerEvent(this.app.workspace.on("file-open", () => this.writePresence()));
     this.registerInterval(window.setInterval(() => this.writePresence(true), HEARTBEAT_MS));
     this.registerInterval(window.setInterval(() => this.forEachView((v) => v.refreshPresence()), HEARTBEAT_MS));
-    this.app.workspace.onLayoutReady(() => this.writePresence(true));
+    this.app.workspace.onLayoutReady(() => {
+      this.writePresence(true);
+      // vault 索引完成後才比對（Obsidian 關著時的變更 → 合併成一則摘要）
+      window.setTimeout(() => void this.notifier.init().catch((e) => console.error("[obsidian-board] notify", e)), 1500);
+    });
+
+    this.addCommand({ id: "open-notifications", name: "開啟通知", callback: () => void this.activateView().then(() => this.openNotificationPanel()) });
   }
 
   onunload() {
@@ -94,6 +116,7 @@ export default class BoardPlugin extends Plugin {
   setViewingCard(id: string | null) {
     this.viewingCard = id;
     this.writePresence();
+    if (id) void this.notifier.markCardRead(id);
   }
 
   private currentCardId(): string | null {
@@ -119,6 +142,11 @@ export default class BoardPlugin extends Plugin {
     new CardModal(this.app, this, file).open();
   }
 
+  /** 在便條板工具列打開通知清單。 */
+  openNotificationPanel() {
+    this.forEachView((v) => v.openNotifications());
+  }
+
   async openCreateModal() {
     const snap = await this.store.load();
     new CreateCardModal(this.app, this, snap).open();
@@ -137,6 +165,9 @@ export default class BoardPlugin extends Plugin {
   async loadSettings() {
     this.settings = Object.assign({}, DEFAULTS, await this.loadData());
     this.settings.avatars = { ...(this.settings.avatars ?? {}) };
+    const n = this.settings.notify ?? NOTIFY_DEFAULTS;
+    this.settings.notify = { ...NOTIFY_DEFAULTS, ...n, kinds: { ...NOTIFY_DEFAULTS.kinds, ...(n.kinds ?? {}) } };
+    this.settings.notifications = Array.isArray(this.settings.notifications) ? this.settings.notifications : [];
   }
 
   async saveSettings() {
@@ -186,7 +217,59 @@ class BoardSettingTab extends PluginSettingTab {
           this.plugin.refreshViews();
         }),
       );
+    this.renderNotify(containerEl.createDiv());
     void this.renderAvatars(containerEl.createDiv());
+  }
+
+  /** 通知：各類開關、只通知指派給我的、Notice、桌面通知。 */
+  private renderNotify(el: HTMLElement) {
+    const n = this.plugin.settings.notify;
+    const save = async () => {
+      await this.plugin.saveSettings();
+    };
+    new Setting(el)
+      .setHeading()
+      .setName("通知")
+      .setDesc("對方新增、修改便條紙時通知你（只在 Obsidian 開著時即時通知；關著時的變更會在下次開啟時整理成一則摘要）。通知與已讀狀態存在這台電腦的 plugin 設定，不寫進便條紙。");
+    for (const k of CHANGE_KINDS) {
+      new Setting(el)
+        .setName(KIND_LABEL[k])
+        .setDesc(KIND_DESC[k])
+        .addToggle((t) =>
+          t.setValue(n.kinds[k]).onChange(async (v) => {
+            n.kinds[k] = v;
+            await save();
+          }),
+        );
+    }
+    new Setting(el)
+      .setName("只通知指派給我的")
+      .setDesc("只通知負責人是「我的名字」的便條紙。")
+      .addToggle((t) =>
+        t.setValue(n.onlyMine).onChange(async (v) => {
+          n.onlyMine = v;
+          await save();
+        }),
+      );
+    new Setting(el)
+      .setName("跳出 Obsidian 通知")
+      .setDesc("右上角的小通知（Notice）。關掉的話只在鈴鐺累積未讀數。")
+      .addToggle((t) =>
+        t.setValue(n.notice).onChange(async (v) => {
+          n.notice = v;
+          await save();
+        }),
+      );
+    new Setting(el)
+      .setName("桌面通知")
+      .setDesc("Obsidian 不在前景時，用作業系統的通知中心提醒（第一次可能要在系統設定允許 Obsidian 發通知）。")
+      .addToggle((t) =>
+        t.setValue(n.desktop).onChange(async (v) => {
+          n.desktop = v;
+          await save();
+          if (v && window.Notification?.permission === "default") void window.Notification.requestPermission();
+        }),
+      );
   }
 
   /** 頭像：便條板上出現過的每個人一列，可指定 vault 內的圖片；不填就用首字。 */
@@ -232,6 +315,14 @@ class BoardSettingTab extends PluginSettingTab {
   }
 }
 
+
+const KIND_DESC: Record<ChangeKind, string> = {
+  created: "對方新增了便條紙",
+  status: "對方把便條紙改成待辦／進行中／完成",
+  comment: "對方留言",
+  assigned: "便條紙被指派給你",
+  edited: "標題、截止日、依賴、內文等其他修改（預設關閉）",
+};
 
 /** 輸入框下拉建議 vault 內的圖片。 */
 class ImageSuggest extends AbstractInputSuggest<TFile> {

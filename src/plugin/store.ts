@@ -36,7 +36,19 @@ export interface NewCardInput {
 }
 
 export class BoardStore {
+  /** 本機寫入的回呼（通知用：記住自己寫了什麼，才分得出別人改的） */
+  onLocalWrite?: (path: string, content: string) => void;
+
   constructor(private app: App, private folder: () => string) {}
+
+  /** vault.process 包一層：寫入前先記下內容。 */
+  private process(file: TFile, fn: (text: string) => string): Promise<string> {
+    return this.app.vault.process(file, (text) => {
+      const out = fn(text);
+      this.onLocalWrite?.(file.path, out);
+      return out;
+    });
+  }
 
   get root(): string {
     return normalizePath(this.folder() || "便條板");
@@ -89,7 +101,7 @@ export class BoardStore {
 
   /** 只改 frontmatter 中指定欄位，保留其它內容。 */
   async patch(file: TFile, patch: CardPatch): Promise<void> {
-    await this.app.vault.process(file, (text) => {
+    await this.process(file, (text) => {
       const parsed = parseCard(text, { id: file.basename, type: file.parent?.name ?? "" });
       applyPatch(parsed.doc, patch);
       return serialize(parsed.doc, parsed.body);
@@ -101,7 +113,7 @@ export class BoardStore {
    * body.base 是開始編輯時的內文：若檔案的內文已被別人（Relay / MCP）改過就拒絕，避免蓋掉對方。
    */
   async update(file: TFile, patch: CardPatch, body?: { base: string; next: string }): Promise<void> {
-    await this.app.vault.process(file, (text) => {
+    await this.process(file, (text) => {
       const parsed = parseCard(text, { id: file.basename, type: file.parent?.name ?? "" });
       if (body && parsed.body !== body.base) {
         throw new BoardError("內文在你編輯期間被其他人修改了。請先複製你的修改，關閉後重新開啟再編輯。");
@@ -113,7 +125,7 @@ export class BoardStore {
 
   /** 加一則留言：vault.process 讀到的是最新內容，只在留言區塊最後加一行，不會蓋掉別人同時的修改。 */
   async addComment(file: TFile, author: string, text: string): Promise<void> {
-    await this.app.vault.process(file, (raw) => appendCommentToFile(raw, { author, at: commentTime(), text }));
+    await this.process(file, (raw) => appendCommentToFile(raw, { author, at: commentTime(), text }));
   }
 
   /** 改狀態；改成 done 時填 done_at，離開 done 時清空。 */
@@ -169,6 +181,8 @@ export class BoardStore {
       due: input.due || null, depends_on: input.depends_on, created, done_at: null, github: null,
     });
     const body = input.body ? (input.body.endsWith("\n") ? input.body : input.body + "\n") : "";
-    return this.app.vault.create(path, serialize(doc, body));
+    const content = serialize(doc, body);
+    this.onLocalWrite?.(path, content);
+    return this.app.vault.create(path, content);
   }
 }

@@ -60,7 +60,7 @@ export class Presence {
   }
 
   /** 讀所有人的狀態（不含自己），只回傳 2 分鐘內有更新的。 */
-  async readOthers(now = Date.now()): Promise<PresenceEntry[]> {
+  async readOthers(now = Date.now(), maxAge = OFFLINE_MS): Promise<PresenceEntry[]> {
     const folder = this.app.vault.getAbstractFileByPath(this.dir());
     if (!(folder instanceof TFolder)) return [];
     const me = safeName(this.myName());
@@ -73,7 +73,7 @@ export class Presence {
         const data = YAML.parse(yaml) ?? {};
         const at = String(data.at ?? "");
         const t = Date.parse(at);
-        if (!Number.isFinite(t) || now - t > OFFLINE_MS) continue;
+        if (!Number.isFinite(t) || now - t > maxAge) continue;
         out.push({ name: String(data.name ?? f.basename), card: data.card ? String(data.card) : null, at });
       } catch {
         /* 壞掉的檔案略過 */

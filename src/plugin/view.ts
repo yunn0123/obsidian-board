@@ -6,6 +6,7 @@ import { extractImages, stripImageEmbeds } from "../core/images";
 import { dueState, todayLocal } from "../core/rules";
 import type BoardPlugin from "./main";
 import { Lightbox, renderThumb } from "./images";
+import { describe } from "./notify";
 import { PresenceEntry } from "./presence";
 import { BoardCard, Snapshot } from "./store";
 
@@ -74,6 +75,13 @@ function showDepsPopover(anchor: HTMLElement, c: BoardCard, snap: Snapshot, inCy
   pop.style.top = `${top}px`;
 }
 
+/** ISO（含時區）→ 本地 `YYYY-MM-DD HH:mm`，給 relativeTime 用。 */
+function isoToLocal(iso: string): string {
+  const d = new Date(iso);
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
 /** 2026-12-28 → 12/28；不是今年才顯示年份。 */
 function shortDate(d: string): string {
   const [y, m, day] = d.split("-");
@@ -98,6 +106,7 @@ export class BoardView extends ItemView {
 
   async onClose() {
     hideDepsPopover();
+    this.closeNotifications();
   }
 
   getViewType() {
@@ -132,6 +141,7 @@ export class BoardView extends ItemView {
 
   private render() {
     hideDepsPopover();
+    const panelOpen = !!this.panel;
     const el = this.contentEl;
     const scroll = el.querySelector(".ob-body")?.scrollLeft ?? 0;
     el.empty();
@@ -145,6 +155,7 @@ export class BoardView extends ItemView {
     if (this.mode === "columns") this.renderColumns(body, snap);
     else this.renderReadyList(body, snap);
     body.scrollLeft = scroll;
+    if (panelOpen) this.openNotifications();
   }
 
   private renderToolbar(bar: HTMLElement) {
@@ -182,6 +193,8 @@ export class BoardView extends ItemView {
       o.createSpan({ cls: "ob-online-label", text: "線上" });
     }
 
+    this.renderBell(bar);
+
     const refresh = bar.createEl("button", { cls: "clickable-icon", attr: { "aria-label": "重新整理" } });
     setIcon(refresh, "refresh-cw");
     refresh.onclick = () => this.refresh();
@@ -189,6 +202,107 @@ export class BoardView extends ItemView {
     setIcon(add.createSpan("ob-btn-icon"), "plus");
     add.createSpan({ text: "新增便條紙" });
     add.onclick = () => this.plugin.openCreateModal();
+  }
+
+  // ---------- 通知 ----------
+
+  private bellEl: HTMLElement | null = null;
+  private panel: HTMLElement | null = null;
+  private panelCleanup: (() => void) | null = null;
+
+  private renderBell(bar: HTMLElement) {
+    const unread = this.plugin.notifier.unread;
+    const bell = bar.createEl("button", {
+      cls: ["clickable-icon", "ob-bell", unread ? "has-unread" : "", this.panel ? "is-active" : ""].filter(Boolean),
+      attr: { "aria-label": unread ? `通知（${unread} 則未讀）` : "通知" },
+    });
+    setIcon(bell, "bell");
+    if (unread) bell.createSpan({ cls: "ob-bell-badge", text: unread > 99 ? "99+" : `${unread}` });
+    bell.onclick = (evt) => {
+      evt.stopPropagation();
+      if (this.panel) this.closeNotifications();
+      else this.openNotifications();
+    };
+    this.bellEl = bell;
+  }
+
+  openNotifications() {
+    if (!this.bellEl) return;
+    this.bellEl.addClass("is-active");
+    if (!this.panel) {
+      const doc = this.bellEl.ownerDocument;
+      this.panel = doc.body.createDiv("ob-notify-panel");
+      const onDown = (e: MouseEvent) => {
+        const t = e.target as Node;
+        if (!this.panel?.contains(t) && !this.bellEl?.contains(t)) this.closeNotifications();
+      };
+      const onKey = (e: KeyboardEvent) => {
+        if (e.key === "Escape") this.closeNotifications();
+      };
+      doc.addEventListener("mousedown", onDown, true);
+      doc.addEventListener("keydown", onKey, true);
+      this.panelCleanup = () => {
+        doc.removeEventListener("mousedown", onDown, true);
+        doc.removeEventListener("keydown", onKey, true);
+      };
+    }
+    this.renderPanel();
+  }
+
+  closeNotifications() {
+    this.panelCleanup?.();
+    this.panelCleanup = null;
+    this.panel?.remove();
+    this.panel = null;
+    this.bellEl?.removeClass("is-active");
+  }
+
+  private renderPanel() {
+    const p = this.panel;
+    if (!p || !this.bellEl) return;
+    p.empty();
+    const list = this.plugin.settings.notifications;
+    const head = p.createDiv("ob-np-head");
+    head.createSpan({ cls: "ob-np-title", text: "通知" });
+    const unread = list.filter((n) => !n.read).length;
+    if (unread) head.createSpan({ cls: "ob-col-count", text: `${unread}` });
+    const all = head.createEl("button", { cls: "ob-np-readall", text: "全部已讀" });
+    all.disabled = !unread;
+    all.onclick = () => void this.plugin.notifier.markRead();
+
+    const body = p.createDiv("ob-np-list");
+    if (!list.length) {
+      const empty = body.createDiv("ob-np-empty");
+      setIcon(empty.createSpan("ob-np-empty-icon"), "bell-off");
+      empty.createSpan({ text: "沒有通知。對方新增便條紙、改狀態、留言或指派給你時會出現在這裡。" });
+    }
+    for (const n of list.slice(0, 50)) {
+      const row = body.createDiv({ cls: ["ob-np-item", n.read ? "" : "is-unread"].filter(Boolean) });
+      this.plugin.avatar(row, n.actor, { size: "m", tooltip: "" });
+      const main = row.createDiv("ob-np-main");
+      const { who, what } = describe(n);
+      const line = main.createDiv("ob-np-line");
+      line.createSpan({ cls: "ob-np-who", text: who });
+      line.createSpan({ text: ` ${what}` });
+      const card = main.createDiv("ob-np-card");
+      card.createSpan({ cls: "ob-id", text: n.cardId });
+      card.createSpan({ cls: "ob-np-card-title", text: n.title });
+      if (n.kind === "comment" && n.detail) main.createDiv({ cls: "ob-np-detail", text: stripImageEmbeds(n.detail) || "（圖片）" });
+      else if (n.kind === "status") main.createDiv({ cls: "ob-np-detail", text: n.detail });
+      const meta = main.createDiv("ob-np-meta");
+      meta.createSpan({ text: relativeTime(isoToLocal(n.at)) });
+      if (n.offline) meta.createSpan({ cls: "ob-np-offline", text: "你不在時" });
+      if (!n.read) row.createSpan("ob-np-dot");
+      row.onclick = () => {
+        this.closeNotifications();
+        void this.plugin.notifier.open(n.id);
+      };
+    }
+    // 貼齊鈴鐺右下
+    const r = this.bellEl.getBoundingClientRect();
+    const win = this.bellEl.ownerDocument.defaultView ?? window;
+    p.style.top = `${r.bottom + 6}px`;
+    p.style.right = `${Math.max(8, win.innerWidth - r.right)}px`;
   }
 
   private renderWarnings(el: HTMLElement, snap: Snapshot) {

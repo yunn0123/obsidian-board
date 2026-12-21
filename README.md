@@ -19,6 +19,7 @@ src/core/graph.ts       依賴圖：Kahn 拓撲排序、循環偵測、缺少的
 src/core/avatar.ts      頭像的名字首字與顏色
 src/core/comments.ts    留言（內文的「## 留言」區塊）解析與新增
 src/core/images.ts      內文／留言裡的圖片連結解析
+src/core/changes.ts     通知用：便條紙精簡狀態與前後比對（新卡、狀態、留言、指派、其他）
 src/core/rules.ts       id 編號（含內建類型前綴）、名稱/日期檢查、截止日狀態
 src/core/board.ts       便條板資料夾讀寫（Node fs，給 MCP 用；原子寫入、建立／編輯／完成）
 src/core/*.test.ts      單元測試（node:test）
@@ -129,7 +130,7 @@ npm run install-plugin -- --vault "/絕對路徑/MyVault"
 | 點卡片 | 在便條板上彈出視窗：標題、類型、狀態按鈕、負責人／提出人／截止日、依賴（點了跳到那張）、Markdown 內文。Esc 或點外面關閉 |
 | 視窗內「編輯」 | 改標題、狀態、負責人、提出人、截止日、依賴、內文；Cmd/Ctrl+Enter 存檔。只寫有改的欄位（`vault.process`），編輯中內文被別人改過會拒絕存檔並提示，不會蓋掉對方；有未存修改時關閉會先確認 |
 | 開啟原始筆記 | 視窗裡的按鈕；或 Cmd/Ctrl+點卡片、中鍵點卡片，直接在新分頁開該 md 檔 |
-| 待辦/進行中/完成 按鈕 | 直接改 status；改成完成會填 `done_at`，改回來會清掉 |
+| 待辦/進行中/完成 按鈕 | 直接改 status；改成完成會填 `done_at`，改回來會清掉。中性實色底軌，選中那格凸起；用字色區分：待辦灰、進行中藍、完成綠 |
 | 新增便條紙 | 標題、類型（既有、內建或新類型＋前綴）、負責人、提出人（預設我的名字）、截止日、依賴（可篩選勾選）；id 規則與依賴／循環檢查和 MCP 相同 |
 | 警告列 | 循環依賴（`a → b → c → a`）、依賴不存在、id 重複、frontmatter 壞掉 |
 | 只看指派給我 | 只顯示 assignee = 我的名字 的卡 |
@@ -137,6 +138,7 @@ npm run install-plugin -- --vault "/絕對路徑/MyVault"
 | 留言 | 卡片顯示最新一則（作者頭像＋截斷內容＋「2 小時前」），沒有留言就不顯示。彈出視窗列出全部留言（舊→新，最新的在最下面、貼著輸入框），底部輸入框 Enter 送出，作者是設定裡的「我的名字」。用 `vault.process` 只在留言區塊最後加一行，對方同時改檔不會被蓋掉；正在打字時對方的修改同步進來，草稿也會保留。格式見 docs/format.md |
 | 圖片 | 彈出視窗的留言輸入框、編輯模式的內文都可以**貼上（Cmd/Ctrl+V）或拖曳**圖片，也有「附加圖片」按鈕。圖片用 Obsidian API 存進 vault，**依你在「設定 → 檔案與連結 → 新附件的預設位置」的設定**放（`getAvailablePathForAttachment` + `createBinary`），內文／留言插入 `![[檔名]]`（依你的連結格式設定） |
 | 圖片縮圖與預覽 | 卡片顯示第一張圖的縮圖（固定高度、裁切填滿；多張時右下角顯示張數），可在 plugin 設定關掉。點縮圖、彈出視窗內文裡的圖片、留言的小縮圖都會開 lightbox：放大、←／→ 切換同張便條紙的所有圖片、Esc 關閉（只關 lightbox）。圖片找不到（例如對方還沒同步到）時顯示「圖片尚未同步」佔位，檔案同步進來後自動換成圖片 |
+| 通知 | 對方新增便條紙、改狀態、留言、把便條紙指派給你時：工具列鈴鐺顯示未讀數，點開是通知清單（頭像、誰、做了什麼、哪張卡、時間），點一則開那張便條紙並標已讀，有「全部已讀」；同時跳 Obsidian 右上角通知，可選系統桌面通知（Obsidian 不在前景時）。開便條紙時它的通知自動已讀。Obsidian 關著時的變更，下次開啟時比對後合併成一則摘要。設定頁可開關各類通知、只通知指派給我的、桌面通知。通知與已讀狀態只存在這台的 plugin 設定（data.json），不寫進便條紙 |
 | 線上 | 工具列右邊顯示線上的人的頭像（右下小綠點） |
 | 誰在看哪張 | 寫 `_presence/<我的名字>.md`（開檔或開便條紙視窗時 + 每 30 秒），讀別人的；2 分鐘沒更新視為離線。格式見 docs/format.md |
 
@@ -162,6 +164,11 @@ npm run install-plugin -- --vault "/絕對路徑/MyVault"
 | 彈出視窗：內文圖片 | ![](docs/screenshots/card-images-light.png) | ![](docs/screenshots/card-images-dark.png) |
 | lightbox | ![](docs/screenshots/lightbox-light.png) | ![](docs/screenshots/lightbox-dark.png) |
 | 圖片尚未同步 | ![](docs/screenshots/image-missing-light.png) | ![](docs/screenshots/image-missing-dark.png) |
+| 狀態按鈕 | ![](docs/screenshots/status-buttons-light.png) | ![](docs/screenshots/status-buttons-dark.png) |
+| 通知清單（鈴鐺） | ![](docs/screenshots/notifications-light.png) | ![](docs/screenshots/notifications-dark.png) |
+| 即時通知（Notice） | ![](docs/screenshots/notice-light.png) | ![](docs/screenshots/notice-dark.png) |
+| 不在時的摘要 | ![](docs/screenshots/offline-summary-light.png) | ![](docs/screenshots/offline-summary-dark.png) |
+| 設定（通知） | ![](docs/screenshots/settings-notify-light.png) | ![](docs/screenshots/settings-notify-dark.png) |
 | 設定（頭像） | ![](docs/screenshots/settings-light.png) | ![](docs/screenshots/settings-dark.png) |
 
 ## MCP tools
@@ -197,6 +204,10 @@ npm run install-plugin -- --vault "/絕對路徑/MyVault"
 若 1/2 失敗（外部修改不會同步），回報後我們可改成：MCP 寫檔後透過 Obsidian 的 URI / Local REST API 讓 Obsidian 自己寫，或請使用者在 Obsidian 裡觸發重新掃描。
 
 ## 已知限制
+
+- **通知只在 Obsidian 開著時即時**：通知是 plugin 在本機比對檔案變化產生的，Obsidian 關著時不會有任何提醒（下次開啟才整理成摘要）。手機推播、Slack 通知需要另外的伺服器一直監看便條板，這次沒有做。
+- **怎麼判斷「對方改的」**：plugin 記下自己寫入的內容；不是 plugin 寫的、也不是你正在編輯器裡打字的檔案變化，就當成對方改的（Relay 同步進來）。所以你自己在 Obsidian 外改檔（文字編輯器、你這台的 MCP / Claude Code）也會被當成「對方」通知；Obsidian 關著時發生的變化也一律當成對方的（只有留言能從作者分辨，自己的留言不會通知）。
+- **「誰」是猜的**：留言有作者；其他變化從檔案看不出是誰，plugin 用 `_presence/` 裡的另一個人（兩人共用時就是對方）當作執行者，猜不到時顯示「對方」。
 
 - **Relay 免費方案不同步附件**：圖片在你這邊看得到，對方那邊只會看到「圖片尚未同步」的佔位（文字、留言照常同步）。要讓對方也看到圖片，需要 Relay 有附件同步的方案，並且把附件資料夾放在 Relay 共享的資料夾裡面（例如「設定 → 檔案與連結 → 新附件的預設位置」選「目前檔案所在資料夾下的子資料夾」），否則圖片存在共享範圍外，怎樣都不會同步。
 
