@@ -19,6 +19,26 @@ export function typeColor(type: string, types: string[]): string {
 
 type Mode = "columns" | "ready";
 
+/** 類型標籤：小色點 + 名稱（顏色由外層的 ob-color-* 決定）。 */
+export function typeTag(parent: HTMLElement, type: string, color?: string): HTMLElement {
+  const t = parent.createSpan({ cls: color ? `ob-type ob-color-${color}` : "ob-type" });
+  t.createSpan("ob-dot");
+  t.createSpan({ text: type });
+  return t;
+}
+
+/** 狀態 pill（低彩度）。 */
+export function statusPill(parent: HTMLElement, s: Status): HTMLElement {
+  return parent.createSpan({ cls: `ob-pill ob-s-${s}`, text: STATUS_LABEL[s] });
+}
+
+function section(parent: HTMLElement, icon: string, label: string, n: number) {
+  const h = parent.createDiv("ob-section");
+  setIcon(h.createSpan("ob-field-icon"), icon);
+  h.createSpan({ text: label });
+  h.createSpan({ cls: "ob-col-count", text: `${n}` });
+}
+
 export class BoardView extends ItemView {
   private snap: Snapshot | null = null;
   private others: PresenceEntry[] = [];
@@ -88,9 +108,10 @@ export class BoardView extends ItemView {
     modeBtn("columns", "依類型分欄", "columns-3");
     modeBtn("ready", "可以先做", "list-ordered");
 
-    const mine = bar.createEl("label", { cls: "ob-mine" });
+    const mine = bar.createEl("label", { cls: this.plugin.settings.onlyMine ? "ob-mine is-active" : "ob-mine" });
     const cb = mine.createEl("input", { type: "checkbox" });
     cb.checked = this.plugin.settings.onlyMine;
+    setIcon(mine.createSpan("ob-btn-icon"), "user-check");
     mine.createSpan({ text: this.plugin.settings.myName ? `只看指派給我（${this.plugin.settings.myName}）` : "只看指派給我" });
     cb.onchange = async () => {
       this.plugin.settings.onlyMine = cb.checked;
@@ -100,12 +121,16 @@ export class BoardView extends ItemView {
 
     bar.createDiv("ob-spacer");
     const online = this.others.map((o) => o.name);
-    if (online.length) bar.createSpan({ cls: "ob-online", text: `● 線上：${online.join("、")}` });
+    if (online.length) {
+      const o = bar.createSpan({ cls: "ob-online", attr: { "aria-label": `線上：${online.join("、")}` } });
+      o.createSpan("ob-online-dot");
+      o.createSpan({ text: `線上 ${online.join("、")}` });
+    }
 
     const refresh = bar.createEl("button", { cls: "clickable-icon", attr: { "aria-label": "重新整理" } });
     setIcon(refresh, "refresh-cw");
     refresh.onclick = () => this.refresh();
-    const add = bar.createEl("button", { cls: "mod-cta" });
+    const add = bar.createEl("button", { cls: "mod-cta ob-add" });
     setIcon(add.createSpan("ob-btn-icon"), "plus");
     add.createSpan({ text: "新增便條紙" });
     add.onclick = () => this.plugin.openCreateModal();
@@ -156,6 +181,7 @@ export class BoardView extends ItemView {
       const pending = cards.filter((c) => c.status !== "done").sort((a, b) => (rank.get(a.id) ?? 1e9) - (rank.get(b.id) ?? 1e9));
       const done = cards.filter((c) => c.status === "done").sort((a, b) => (b.done_at ?? "").localeCompare(a.done_at ?? ""));
       const head = col.createDiv("ob-col-head");
+      head.createSpan("ob-dot");
       head.createSpan({ cls: "ob-col-title", text: type });
       head.createSpan({ cls: "ob-col-count", text: `${pending.length}` });
       const list = col.createDiv("ob-col-list");
@@ -179,12 +205,12 @@ export class BoardView extends ItemView {
       .sort((a, b) => (b.done_at ?? "").localeCompare(a.done_at ?? ""));
     const color = (c: BoardCard) => this.colorOf(c.folder, snap.types);
 
-    list.createDiv({ cls: "ob-section", text: `可以開始（${ready.length}）` });
+    section(list, "play", "可以開始", ready.length);
     if (!ready.length) list.createDiv({ cls: "ob-empty-col", text: "目前沒有可以開始的便條紙" });
     for (const c of ready) this.renderCard(list, c, snap, color(c), { wide: true });
 
     if (blocked.length) {
-      list.createDiv({ cls: "ob-section", text: `等待中（${blocked.length}）` });
+      section(list, "hourglass", "等待中", blocked.length);
       for (const c of blocked) this.renderCard(list, c, snap, color(c), { wide: true });
     }
     if (done.length) this.renderDone(list, done, snap, color, true);
@@ -192,7 +218,10 @@ export class BoardView extends ItemView {
 
   private renderDone(parent: HTMLElement, done: BoardCard[], snap: Snapshot, color: (c: BoardCard) => string, wide = false) {
     const details = parent.createEl("details", { cls: "ob-done" });
-    details.createEl("summary", { text: `已完成（${done.length}）` });
+    const sum = details.createEl("summary");
+    setIcon(sum.createSpan("ob-done-chevron"), "chevron-right");
+    sum.createSpan({ text: "已完成" });
+    sum.createSpan({ cls: "ob-col-count", text: `${done.length}` });
     for (const c of done) this.renderCard(details, c, snap, color(c), { wide });
   }
 
@@ -220,9 +249,10 @@ export class BoardView extends ItemView {
       void this.app.workspace.getLeaf("tab").openFile(c.file);
     };
 
-    const top = card.createDiv("ob-card-top");
+    const main = card.createDiv("ob-card-main");
+    const top = main.createDiv("ob-card-top");
     top.createSpan({ cls: "ob-id", text: c.id });
-    if (opts.wide) top.createSpan({ cls: "ob-type", text: c.folder });
+    if (opts.wide) typeTag(top, c.folder);
     const watchers = this.others.filter((o) => o.card === c.id).map((o) => o.name);
     if (watchers.length) {
       const w = top.createSpan({ cls: "ob-watching" });
@@ -230,17 +260,18 @@ export class BoardView extends ItemView {
       w.createSpan({ text: `${watchers.join("、")} 在看` });
     }
 
-    card.createDiv({ cls: "ob-title", text: c.title });
+    main.createDiv({ cls: "ob-title", text: c.title });
 
-    const meta = card.createDiv("ob-meta");
-    const field = (icon: string, text: string, cls = "") => {
+    const meta = main.createDiv("ob-meta");
+    const field = (icon: string, text: string, cls = "", label = "") => {
       const s = meta.createSpan({ cls: `ob-field ${cls}` });
       setIcon(s.createSpan("ob-field-icon"), icon);
+      if (label) s.createSpan({ cls: "ob-field-label", text: label });
       s.createSpan({ text });
       return s;
     };
-    field("user", `負責 ${c.assignee ?? "—"}`);
-    field("message-square", `提出 ${c.requester ?? "—"}`);
+    field("user", c.assignee ?? "—", me && c.assignee === me ? "ob-field-me" : "", "負責");
+    field("message-square", c.requester ?? "—", "", "提出");
     if (c.due) {
       const st = c.status === "done" ? "ok" : dueState(c.due, todayLocal());
       const label = st === "overdue" ? "已過期 " : st === "soon" ? "快到期 " : "";
@@ -248,7 +279,7 @@ export class BoardView extends ItemView {
     }
     if (c.depends_on.length) {
       const unfinished = c.depends_on.filter((d) => snap.byId.get(d)?.status !== "done").length;
-      field("git-merge", unfinished ? `依賴 ${c.depends_on.length}（未完成 ${unfinished}）` : `依賴 ${c.depends_on.length}（皆完成）`);
+      field("git-merge", unfinished ? `${c.depends_on.length}（未完成 ${unfinished}）` : `${c.depends_on.length}（皆完成）`, unfinished ? "" : "ob-deps-ok", "依賴");
     }
 
     if (blockedInfo) {
@@ -256,7 +287,9 @@ export class BoardView extends ItemView {
       if (blockedInfo.waiting_on.length) parts.push(`等待：${blockedInfo.waiting_on.join("、")}`);
       if (blockedInfo.missing.length) parts.push(`缺少：${blockedInfo.missing.join("、")}`);
       if (blockedInfo.in_cycle) parts.push("循環依賴");
-      card.createDiv({ cls: "ob-waiting", text: parts.join("　") });
+      const w = main.createDiv("ob-waiting");
+      setIcon(w.createSpan("ob-field-icon"), blockedInfo.in_cycle || blockedInfo.missing.length ? "alert-triangle" : "lock");
+      w.createSpan({ text: parts.join("　") });
     }
 
     const btns = card.createDiv("ob-status-btns");

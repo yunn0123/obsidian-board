@@ -7,7 +7,7 @@ import { BoardError, dueState, todayLocal, validateDue } from "../core/rules";
 import type BoardPlugin from "./main";
 import { renderDepPicker } from "./modal";
 import { BoardCard, Snapshot } from "./store";
-import { STATUS_LABEL, typeColor } from "./view";
+import { STATUS_LABEL, statusPill, typeColor, typeTag } from "./view";
 
 interface Draft {
   title: string;
@@ -93,6 +93,7 @@ export class CardModal extends Modal {
     this.renderComp = new Component();
     this.renderComp.load();
     el.empty();
+    el.removeClass("ob-form");
     this.staleEl = null;
     const c = this.card;
     if (!c || !this.snap) {
@@ -113,7 +114,7 @@ export class CardModal extends Modal {
 
     const top = el.createDiv("ob-cm-top");
     top.createSpan({ cls: "ob-id", text: c.id });
-    top.createSpan({ cls: "ob-type", text: c.folder });
+    typeTag(top, c.folder);
     const btns = top.createDiv("ob-status-btns ob-cm-status");
     for (const s of STATUSES) {
       const b = btns.createEl("button", { text: STATUS_LABEL[s], cls: c.status === s ? `is-active ob-s-${s}` : `ob-s-${s}` });
@@ -123,11 +124,17 @@ export class CardModal extends Modal {
     }
 
     const grid = el.createDiv("ob-cm-grid");
-    const row = (icon: string, label: string, value: string, cls = "") => {
-      const k = grid.createDiv("ob-cm-key");
+    const prop = (icon: string, label: string) => {
+      const r = grid.createDiv("ob-cm-prop");
+      const k = r.createDiv("ob-cm-key");
       setIcon(k.createSpan("ob-field-icon"), icon);
       k.createSpan({ text: label });
-      grid.createDiv({ cls: `ob-cm-val ${cls}`, text: value });
+      return r.createDiv("ob-cm-val");
+    };
+    const row = (icon: string, label: string, value: string, cls = "") => {
+      const v = prop(icon, label);
+      if (value === "—") v.addClass("is-empty");
+      v.createSpan({ cls, text: value });
     };
     row("user", "負責人", c.assignee ?? "—");
     row("message-square", "提出人", c.requester ?? "—");
@@ -138,20 +145,22 @@ export class CardModal extends Modal {
     } else row("calendar", "截止日", "—");
     if (c.done_at) row("check", "完成於", c.done_at.replace("T", " ").slice(0, 16));
 
-    const k = grid.createDiv("ob-cm-key");
-    setIcon(k.createSpan("ob-field-icon"), "git-merge");
-    k.createSpan({ text: "依賴" });
-    const deps = grid.createDiv("ob-cm-val ob-cm-deps");
-    if (!c.depends_on.length) deps.setText("—");
+    const deps = prop("git-merge", "依賴");
+    deps.addClass("ob-cm-deps");
+    if (!c.depends_on.length) {
+      deps.addClass("is-empty");
+      deps.setText("—");
+    }
     for (const id of c.depends_on) {
       const d = snap.byId.get(id);
       const chip = deps.createEl(d ? "button" : "span", {
         cls: ["ob-cm-dep", d ? `ob-color-${typeColor(d.folder, snap.types)}` : "is-missing", d?.status === "done" ? "is-done" : ""].filter(Boolean),
       });
+      chip.createSpan("ob-dot");
       chip.createSpan({ cls: "ob-id", text: id });
-      chip.createSpan({ text: d ? d.title : "不存在" });
+      chip.createSpan({ cls: "ob-cm-dep-title", text: d ? d.title : "不存在" });
       if (d) {
-        chip.createSpan({ cls: "ob-cm-dep-status", text: STATUS_LABEL[d.status] });
+        statusPill(chip, d.status);
         chip.onclick = () => void this.show(d.file);
       }
     }
@@ -162,9 +171,12 @@ export class CardModal extends Modal {
       if (blocked.waiting_on.length) parts.push(`等待：${blocked.waiting_on.join("、")}`);
       if (blocked.missing.length) parts.push(`缺少：${blocked.missing.join("、")}`);
       if (blocked.in_cycle) parts.push("循環依賴");
-      el.createDiv({ cls: "ob-waiting", text: parts.join("　") });
+      const w = el.createDiv("ob-waiting ob-cm-waiting");
+      setIcon(w.createSpan("ob-field-icon"), blocked.in_cycle || blocked.missing.length ? "alert-triangle" : "lock");
+      w.createSpan({ text: parts.join("　") });
     }
 
+    el.createDiv({ cls: "ob-cm-label", text: "內文" });
     const body = el.createDiv("ob-cm-body markdown-rendered");
     if (c.body.trim()) {
       void MarkdownRenderer.render(this.app, c.body, body, this.file.path, this.renderComp);
@@ -230,6 +242,7 @@ export class CardModal extends Modal {
 
   private renderEdit(el: HTMLElement, c: BoardCard, snap: Snapshot, d: Draft) {
     this.setTitle(`編輯 ${c.id}`);
+    el.addClass("ob-form");
     this.staleEl = el.createDiv({ cls: "ob-cm-stale", text: "這張便條紙剛在別處被更新了。存檔時只會寫入你改過的欄位；若內文也被改過會拒絕存檔。" });
     this.staleEl.hide();
 

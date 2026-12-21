@@ -23,7 +23,8 @@ export class CreateCardModal extends Modal {
   }
 
   onOpen() {
-    this.modalEl.addClass("ob-modal");
+    this.modalEl.addClass("ob-modal", "ob-create-modal");
+    this.contentEl.addClass("ob-form");
     this.setTitle("新增便條紙");
     this.render();
   }
@@ -42,7 +43,7 @@ export class CreateCardModal extends Modal {
       window.setTimeout(() => t.inputEl.focus(), 0);
     });
 
-    new Setting(el).setName("類型").addDropdown((d) => {
+    const typeSetting = new Setting(el).setName("類型").addDropdown((d) => {
       for (const t of this.snap.types) d.addOption(t, t);
       for (const t of Object.keys(BUILTIN_PREFIXES)) if (!this.snap.types.includes(t)) d.addOption(t, `${t}（新）`);
       d.addOption(NEW_TYPE, "＋ 新類型…");
@@ -63,7 +64,7 @@ export class CreateCardModal extends Modal {
         .addText((t) => t.setPlaceholder("law").setValue(this.prefix).onChange((v) => (this.prefix = v)));
     } else {
       const p = defaultPrefix(this.snap.cards.map((c) => ({ id: c.id, folder: c.folder })), this.type);
-      el.createDiv({ cls: "setting-item-description ob-prefix-hint", text: `id 會是 ${p}-xxx` });
+      typeSetting.setDesc(`id 會是 ${p}-xxx`);
     }
 
     new Setting(el).setName("負責人").addText((t) => t.setValue(this.assignee).onChange((v) => (this.assignee = v)));
@@ -78,6 +79,7 @@ export class CreateCardModal extends Modal {
     this.errorEl = el.createDiv("ob-modal-error");
 
     new Setting(el)
+      .setClass("ob-cm-foot")
       .addButton((b) => b.setButtonText("取消").onClick(() => this.close()))
       .addButton((b) =>
         b

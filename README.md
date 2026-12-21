@@ -6,7 +6,7 @@
 - 第一階段：便條紙格式、共用核心（TypeScript）、MCP server，讓 Claude Code / Codex 能讀寫便條板。
 - 第二階段：Obsidian plugin（便條板畫面），共用 `src/core/`。
 
-![依類型分欄](docs/screenshots/columns-light.png)
+![依類型分欄](docs/screenshots/board-light.png)
 
 便條紙格式見 **[docs/format.md](docs/format.md)**。
 
@@ -136,13 +136,15 @@ npm run install-plugin -- --vault "/絕對路徑/MyVault"
 
 ### 截圖
 
-| 依類型分欄（深色） | 可以先做 | 新增便條紙 |
-|---|---|---|
-| ![](docs/screenshots/columns-dark.png) | ![](docs/screenshots/ready-light.png) | ![](docs/screenshots/create-modal.png) |
+樣式全部用 Obsidian 的主題變數，淺色／深色、自訂主題與 accent 色會自動套用。
 
-| 點便條紙：檢視 | 點便條紙：編輯 |
-|---|---|
-| ![](docs/screenshots/card-modal.png) | ![](docs/screenshots/card-modal-edit.png) |
+| | 淺色 | 深色 |
+|---|---|---|
+| 依類型分欄 | ![](docs/screenshots/board-light.png) | ![](docs/screenshots/board-dark.png) |
+| 可以先做 | ![](docs/screenshots/ready-light.png) | ![](docs/screenshots/ready-dark.png) |
+| 點便條紙：檢視 | ![](docs/screenshots/card-modal-light.png) | ![](docs/screenshots/card-modal-dark.png) |
+| 點便條紙：編輯 | ![](docs/screenshots/card-edit-light.png) | ![](docs/screenshots/card-edit-dark.png) |
+| 新增便條紙 | ![](docs/screenshots/create-modal-light.png) | ![](docs/screenshots/create-modal-dark.png) |
 
 ## MCP tools
 
