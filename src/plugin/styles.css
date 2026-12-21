@@ -388,31 +388,45 @@ body {
 .ob-card.ob-status-done .ob-title { color: var(--text-faint); text-decoration: line-through; }
 .ob-card.ob-status-done .ob-card-foot { opacity: 0.6; }
 
-/* 狀態切換：灰色軌道內的三段，選取項是低彩度 pill */
+/* 狀態切換：中性實色底軌（淺色：淺灰／深色：深灰），選中那格是實色凸起（淺色：白／深色：近黑）；
+   不用彩色底，只用字色區分：待辦 灰、進行中 藍、完成 綠；未選淡、選中飽和加粗。 */
 .ob-status-btns {
+  --ob-s-todo: var(--text-muted);
+  --ob-s-doing: var(--color-blue);
+  --ob-s-done: var(--color-green);
   display: flex;
   gap: 2px;
   padding: 2px;
   border-radius: var(--radius-s);
-  background: var(--background-modifier-hover);
+  background: var(--background-secondary);
+  border: 1px solid var(--background-modifier-border);
 }
 .ob-status-btns button {
+  --ob-s: var(--ob-s-todo);
   flex: 1;
   height: 22px;
   padding: 0 var(--size-4-2);
-  border: none;
+  border: 1px solid transparent;
   border-radius: calc(var(--radius-s) - 1px);
   background: transparent;
   box-shadow: none;
-  color: var(--text-faint);
+  color: color-mix(in srgb, var(--ob-s) 55%, var(--text-faint));
   font-size: var(--font-ui-smaller);
+  font-weight: var(--font-normal);
   white-space: nowrap;
 }
-.ob-status-btns button:hover { color: var(--text-normal); background: transparent; }
-.ob-status-btns button.is-active { box-shadow: var(--ob-shadow-raised); }
-.ob-status-btns button.is-active.ob-s-todo { background: var(--background-primary); color: var(--text-normal); }
-.ob-status-btns button.is-active.ob-s-doing { background: rgba(var(--color-blue-rgb), 0.16); color: var(--color-blue); box-shadow: none; }
-.ob-status-btns button.is-active.ob-s-done { background: rgba(var(--color-green-rgb), 0.16); color: var(--color-green); box-shadow: none; }
+.ob-status-btns button.ob-s-doing { --ob-s: var(--ob-s-doing); }
+.ob-status-btns button.ob-s-done { --ob-s: var(--ob-s-done); }
+.ob-status-btns button:hover { background: transparent; color: var(--ob-s); }
+.ob-status-btns button.is-active,
+.ob-status-btns button.is-active:hover {
+  background: var(--background-primary);
+  border-color: var(--background-modifier-border);
+  box-shadow: var(--ob-shadow-raised);
+  color: var(--ob-s);
+  font-weight: var(--font-semibold);
+}
+.ob-status-btns button.is-active.ob-s-todo { color: var(--text-normal); }
 
 /* 清單模式：橫向一列，狀態放右邊 */
 .ob-card.is-wide {
