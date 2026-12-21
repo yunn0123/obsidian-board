@@ -123,7 +123,7 @@ npm run install-plugin -- --vault "/絕對路徑/MyVault"
 |---|---|
 | 依類型分欄 | 每個類型資料夾一欄、一個顏色；欄內依拓撲順序由上到下；完成的收在欄底「已完成」 |
 | 可以先做 | 一條清單：可以開始的在上（依層級、due、created），等待中的變灰（鎖頭 + 未完成依賴數，hover 看在等哪幾張），已完成收起來 |
-| 卡片 | id、標題；底列左邊是精簡的截止日（`12/28`，3 天內橘色、過期紅底）與依賴（🔗 數量；有未完成的顯示鎖頭與「未完成/全部」、循環或缺少顯示警告），右下角是負責人頭像（自己的有 accent 外圈、沒指派是虛線圓）。hover 看細節（「負責：名字」、依賴在等哪幾張）；提出人只在彈出視窗顯示。有人在看時右上角顯示 👁 + 對方頭像 |
+| 卡片 | id、標題；底列左邊是精簡的截止日（`12/28`，3 天內橘色、過期紅底）與依賴（全部完成是綠色迴紋針＋數量；有未完成是鎖頭＋「未完成/全部」；循環或缺少顯示警告），右下角是負責人頭像（自己的有 accent 外圈、沒指派是虛線圓）。hover 看細節（「負責：名字」；hover 依賴 icon 會彈出清單，每張依賴一行：唯讀 checkbox＋id＋標題，已完成打勾並刪除線）；提出人只在彈出視窗顯示。有人在看時右上角顯示 👁 + 對方頭像 |
 | 點卡片 | 在便條板上彈出視窗：標題、類型、狀態按鈕、負責人／提出人／截止日、依賴（點了跳到那張）、Markdown 內文。Esc 或點外面關閉 |
 | 視窗內「編輯」 | 改標題、狀態、負責人、提出人、截止日、依賴、內文；Cmd/Ctrl+Enter 存檔。只寫有改的欄位（`vault.process`），編輯中內文被別人改過會拒絕存檔並提示，不會蓋掉對方；有未存修改時關閉會先確認 |
 | 開啟原始筆記 | 視窗裡的按鈕；或 Cmd/Ctrl+點卡片、中鍵點卡片，直接在新分頁開該 md 檔 |
@@ -148,6 +148,9 @@ npm run install-plugin -- --vault "/絕對路徑/MyVault"
 | 點便條紙：檢視 | ![](docs/screenshots/card-modal-light.png) | ![](docs/screenshots/card-modal-dark.png) |
 | 點便條紙：編輯 | ![](docs/screenshots/card-edit-light.png) | ![](docs/screenshots/card-edit-dark.png) |
 | 新增便條紙 | ![](docs/screenshots/create-modal-light.png) | ![](docs/screenshots/create-modal-dark.png) |
+| hover 依賴：有未完成 | ![](docs/screenshots/deps-popover-waiting-light-crop.png) | ![](docs/screenshots/deps-popover-waiting-dark-crop.png) |
+| hover 依賴：全部完成 | ![](docs/screenshots/deps-popover-done-light-crop.png) | ![](docs/screenshots/deps-popover-done-dark-crop.png) |
+| 可以先做：hover 依賴 | ![](docs/screenshots/ready-deps-popover-light.png) | ![](docs/screenshots/ready-deps-popover-dark.png) |
 | 設定（頭像） | ![](docs/screenshots/settings-light.png) | ![](docs/screenshots/settings-dark.png) |
 
 ## MCP tools

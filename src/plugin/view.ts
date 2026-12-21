@@ -32,6 +32,45 @@ export function statusPill(parent: HTMLElement, s: Status): HTMLElement {
   return parent.createSpan({ cls: `ob-pill ob-s-${s}`, text: STATUS_LABEL[s] });
 }
 
+// ---------- 依賴 popover：hover 依賴 icon 時列出每張依賴（唯讀 checkbox + id + 標題） ----------
+let depsPopover: HTMLElement | null = null;
+
+function hideDepsPopover() {
+  depsPopover?.remove();
+  depsPopover = null;
+}
+
+function showDepsPopover(anchor: HTMLElement, c: BoardCard, snap: Snapshot, inCycle: boolean) {
+  hideDepsPopover();
+  const doc = anchor.ownerDocument;
+  const pop = doc.body.createDiv("ob-deps-popover");
+  depsPopover = pop;
+  const done = c.depends_on.filter((d) => snap.byId.get(d)?.status === "done").length;
+  const head = pop.createDiv("ob-dp-head");
+  head.createSpan({ text: "依賴" });
+  head.createSpan({ cls: "ob-dp-count", text: `${done}/${c.depends_on.length} 完成` });
+  for (const id of c.depends_on) {
+    const d = snap.byId.get(id);
+    const row = pop.createDiv({ cls: ["ob-dp-row", d?.status === "done" ? "is-done" : "", d ? "" : "is-missing"].filter(Boolean) });
+    const box = row.createSpan({ cls: "ob-dp-check", attr: { role: "checkbox", "aria-checked": String(d?.status === "done"), "aria-readonly": "true" } });
+    if (d?.status === "done") setIcon(box, "check");
+    else if (!d) setIcon(box, "x");
+    row.createSpan({ cls: "ob-id", text: id });
+    row.createSpan({ cls: "ob-dp-title", text: d ? d.title : "不存在" });
+  }
+  if (inCycle) pop.createDiv({ cls: "ob-dp-note", text: "循環依賴：這張和它的依賴互相等待" });
+
+  // 放在 icon 下方，靠左對齊；超出視窗就翻到上方 / 往左移
+  const r = anchor.getBoundingClientRect();
+  const win = doc.defaultView ?? window;
+  const pr = pop.getBoundingClientRect();
+  const left = Math.max(8, Math.min(r.left - 6, win.innerWidth - pr.width - 8));
+  const below = r.bottom + 6;
+  const top = below + pr.height > win.innerHeight - 8 ? r.top - pr.height - 6 : below;
+  pop.style.left = `${left}px`;
+  pop.style.top = `${top}px`;
+}
+
 /** 2026-12-28 → 12/28；不是今年才顯示年份。 */
 function shortDate(d: string): string {
   const [y, m, day] = d.split("-");
@@ -52,6 +91,10 @@ export class BoardView extends ItemView {
 
   constructor(leaf: WorkspaceLeaf, private plugin: BoardPlugin) {
     super(leaf);
+  }
+
+  async onClose() {
+    hideDepsPopover();
   }
 
   getViewType() {
@@ -85,6 +128,7 @@ export class BoardView extends ItemView {
   }
 
   private render() {
+    hideDepsPopover();
     const el = this.contentEl;
     const scroll = el.querySelector(".ob-body")?.scrollLeft ?? 0;
     el.empty();
@@ -290,17 +334,11 @@ export class BoardView extends ItemView {
     if (c.depends_on.length) {
       const unfinished = c.depends_on.filter((d) => snap.byId.get(d)?.status !== "done");
       const problem = blockedInfo && (blockedInfo.in_cycle || blockedInfo.missing.length);
-      const tip = [`依賴 ${c.depends_on.length} 張`];
-      if (blockedInfo?.waiting_on.length) tip.push(`等待：${blockedInfo.waiting_on.join("、")}`);
-      if (blockedInfo?.missing.length) tip.push(`缺少：${blockedInfo.missing.join("、")}`);
-      if (blockedInfo?.in_cycle) tip.push("循環依賴");
-      if (!unfinished.length) tip.push("皆已完成");
-      field(
-        problem ? "alert-triangle" : unfinished.length ? "lock" : "link",
-        unfinished.length ? `${unfinished.length}/${c.depends_on.length}` : `${c.depends_on.length}`,
-        tip.join("\n"),
-        problem ? "ob-deps-problem" : unfinished.length ? "ob-deps-wait" : "ob-deps-ok",
-      );
+      const f = meta.createSpan({ cls: `ob-field ob-deps ${problem ? "ob-deps-problem" : unfinished.length ? "ob-deps-wait" : "ob-deps-ok"}` });
+      setIcon(f.createSpan("ob-field-icon"), problem ? "alert-triangle" : unfinished.length ? "lock" : "paperclip");
+      f.createSpan({ text: unfinished.length ? `${unfinished.length}/${c.depends_on.length}` : `${c.depends_on.length}` });
+      f.addEventListener("mouseenter", () => showDepsPopover(f, c, snap, blockedInfo?.in_cycle ?? false));
+      f.addEventListener("mouseleave", hideDepsPopover);
     } else if (blockedInfo?.in_cycle) {
       field("alert-triangle", "循環", "循環依賴", "ob-deps-problem");
     }
