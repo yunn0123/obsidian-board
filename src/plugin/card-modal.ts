@@ -5,7 +5,7 @@ import { CardPatch, nowIso, parseCard, Status, STATUSES } from "../core/card";
 import { validateDependencies } from "../core/graph";
 import { BoardError, dueState, todayLocal, validateDue } from "../core/rules";
 import type BoardPlugin from "./main";
-import { renderDepPicker } from "./modal";
+import { personSetting, renderDepPicker } from "./modal";
 import { BoardCard, Snapshot } from "./store";
 import { STATUS_LABEL, statusPill, typeColor, typeTag } from "./view";
 
@@ -136,8 +136,19 @@ export class CardModal extends Modal {
       if (value === "—") v.addClass("is-empty");
       v.createSpan({ cls, text: value });
     };
-    row("user", "負責人", c.assignee ?? "—");
-    row("message-square", "提出人", c.requester ?? "—");
+    const person = (icon: string, label: string, name: string | null) => {
+      const v = prop(icon, label);
+      if (!name) {
+        v.addClass("is-empty");
+        v.setText("—");
+        return;
+      }
+      v.addClass("ob-person");
+      this.plugin.avatar(v, name, { size: "s", tooltip: "" });
+      v.createSpan({ text: name });
+    };
+    person("user", "負責人", c.assignee);
+    person("message-square", "提出人", c.requester);
     if (c.due) {
       const st = c.status === "done" ? "ok" : dueState(c.due, todayLocal());
       const label = st === "overdue" ? "（已過期）" : st === "soon" ? "（快到期）" : "";
@@ -255,8 +266,8 @@ export class CardModal extends Modal {
       for (const s of STATUSES) dd.addOption(s, STATUS_LABEL[s]);
       dd.setValue(d.status).onChange((v) => (d.status = v as Status));
     });
-    new Setting(el).setName("負責人").addText((t) => t.setValue(d.assignee).onChange((v) => (d.assignee = v)));
-    new Setting(el).setName("提出人").addText((t) => t.setValue(d.requester).onChange((v) => (d.requester = v)));
+    personSetting(el, this.plugin, "負責人", d.assignee, (v) => (d.assignee = v));
+    personSetting(el, this.plugin, "提出人", d.requester, (v) => (d.requester = v));
     new Setting(el).setName("截止日").addText((t) => {
       t.inputEl.type = "date";
       t.setValue(d.due).onChange((v) => (d.due = v));

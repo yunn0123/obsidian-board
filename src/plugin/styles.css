@@ -47,6 +47,42 @@ body {
 .ob-btn-icon svg { width: var(--icon-s, 16px); height: var(--icon-s, 16px); }
 .ob-field-icon svg { width: var(--icon-xs, 14px); height: var(--icon-xs, 14px); }
 
+/* 頭像：首字 + 依名字算出的顏色（淡底、同色系文字，深淺主題都清楚）；有圖片就顯示圖片 */
+.ob-avatar {
+  --ob-av: 22px;
+  position: relative;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--ob-av);
+  height: var(--ob-av);
+  border-radius: 50%;
+  overflow: hidden;
+  background: rgba(var(--ob-rgb, var(--mono-rgb-100)), 0.18);
+  color: color-mix(in srgb, var(--ob-c, var(--text-muted)) 72%, var(--text-normal));
+  font-size: calc(var(--ob-av) * 0.48);
+  font-weight: var(--font-semibold);
+  line-height: 1;
+  user-select: none;
+}
+.ob-avatar-xs { --ob-av: 16px; font-size: 9px; }
+.ob-avatar-s { --ob-av: 22px; }
+.ob-avatar-m { --ob-av: 26px; }
+.ob-avatar img { width: 100%; height: 100%; object-fit: cover; }
+.ob-avatar.has-image { background: var(--background-modifier-hover); }
+.ob-avatar.is-empty {
+  background: transparent;
+  border: 1px dashed var(--background-modifier-border-hover);
+}
+/* 自己：accent 色外圈 */
+.ob-avatar.is-me { box-shadow: 0 0 0 1.5px var(--background-primary), 0 0 0 3px hsla(var(--interactive-accent-hsl), 0.6); }
+
+/* 多個頭像重疊排列 */
+.ob-avatar-stack { display: inline-flex; align-items: center; }
+.ob-avatar-stack .ob-avatar { box-shadow: 0 0 0 2px var(--background-primary); }
+.ob-avatar-stack .ob-avatar + .ob-avatar { margin-left: -6px; }
+
 /* 計數 badge：淡灰 */
 .ob-col-count {
   display: inline-flex;
@@ -156,12 +192,19 @@ body {
   font-size: var(--font-ui-small);
   color: var(--text-muted);
 }
-.ob-online-dot {
-  width: 6px;
-  height: 6px;
+/* 線上：頭像右下角小綠點 */
+.ob-avatar.is-online { overflow: visible; }
+.ob-avatar.is-online img { border-radius: 50%; }
+.ob-avatar.is-online::after {
+  content: "";
+  position: absolute;
+  right: -1px;
+  bottom: -1px;
+  width: 8px;
+  height: 8px;
   border-radius: 50%;
   background: var(--color-green);
-  box-shadow: 0 0 0 3px rgba(var(--color-green-rgb), 0.2);
+  box-shadow: 0 0 0 2px var(--background-primary);
 }
 .ob-toolbar .ob-add {
   height: 30px;
@@ -271,20 +314,20 @@ body {
   gap: var(--size-4-2);
   min-height: 18px;
 }
+/* 誰在看：眼睛 + 頭像，淡 accent 底 */
 .ob-watching {
   margin-left: auto;
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  height: 18px;
-  padding: 0 6px;
-  border-radius: var(--radius-s);
-  background: hsla(var(--interactive-accent-hsl), 0.14);
+  height: 20px;
+  padding: 0 2px 0 6px;
+  border-radius: 10px;
+  background: hsla(var(--interactive-accent-hsl), 0.12);
   color: var(--text-accent);
-  font-size: var(--font-ui-smaller);
-  white-space: nowrap;
 }
 .ob-watching svg { width: 12px; height: 12px; }
+.ob-watching .ob-avatar-stack .ob-avatar { box-shadow: none; }
 
 .ob-title {
   font-size: var(--font-ui-medium);
@@ -293,18 +336,29 @@ body {
   color: var(--text-normal);
   overflow-wrap: anywhere;
 }
+/* 底列：左邊截止日/依賴（小 icon + 精簡文字），右邊負責人頭像 */
+.ob-card-foot {
+  display: flex;
+  align-items: center;
+  gap: var(--size-4-2);
+  min-height: 22px;
+}
+.ob-card-foot > .ob-avatar { margin-left: auto; }
 .ob-meta {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: var(--size-4-1) var(--size-4-3);
   font-size: var(--font-ui-smaller);
+  font-variant-numeric: tabular-nums;
   color: var(--text-muted);
 }
 .ob-field { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
 .ob-field .ob-field-icon { color: var(--text-faint); }
-.ob-field-label { color: var(--text-faint); }
-.ob-field-me { color: var(--text-accent); }
+.ob-field .ob-field-icon svg { width: 12px; height: 12px; }
 .ob-deps-ok { color: var(--text-faint); }
+.ob-deps-problem { color: var(--text-error); }
+.ob-deps-problem .ob-field-icon { color: inherit; }
 
 .ob-due-soon { color: var(--color-orange); }
 .ob-due-soon .ob-field-icon { color: inherit; }
@@ -330,7 +384,7 @@ body {
 
 
 .ob-card.ob-status-done .ob-title { color: var(--text-faint); text-decoration: line-through; }
-.ob-card.ob-status-done .ob-meta { opacity: 0.7; }
+.ob-card.ob-status-done .ob-card-foot { opacity: 0.6; }
 
 /* 狀態切換：灰色軌道內的三段，選取項是低彩度 pill */
 .ob-status-btns {
@@ -428,6 +482,8 @@ body {
   min-width: 0;
 }
 .ob-form .setting-item-control > .search-input-container input { width: 100%; }
+.ob-form .ob-person-input { gap: var(--size-4-2); }
+.ob-person-avatar { display: inline-flex; flex: none; }
 .ob-form .ob-wide-input { width: 100%; min-width: 0; }
 
 .ob-dep-list {
@@ -505,6 +561,7 @@ body {
 .ob-cm-key .ob-field-icon { color: var(--text-faint); }
 .ob-cm-val { color: var(--text-normal); }
 .ob-cm-val.is-empty { color: var(--text-faint); }
+.ob-cm-val.ob-person { display: inline-flex; align-items: center; gap: var(--size-4-2); }
 .ob-cm-val > .ob-due-overdue, .ob-cm-val > .ob-due-soon { display: inline-flex; align-items: center; }
 
 .ob-cm-deps { display: flex; flex-wrap: wrap; gap: 6px; padding: 4px 0; }
@@ -584,3 +641,6 @@ button.ob-cm-dep:hover { background: var(--background-modifier-hover); border-co
   background: rgba(var(--color-red-rgb), 0.08);
   font-size: var(--font-ui-small);
 }
+
+/* ---------- 設定頁：頭像 ---------- */
+.ob-settings .ob-settings-avatar { display: inline-flex; vertical-align: middle; margin-right: var(--size-4-2); }

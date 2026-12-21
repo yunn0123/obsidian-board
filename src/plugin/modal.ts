@@ -67,8 +67,8 @@ export class CreateCardModal extends Modal {
       typeSetting.setDesc(`id 會是 ${p}-xxx`);
     }
 
-    new Setting(el).setName("負責人").addText((t) => t.setValue(this.assignee).onChange((v) => (this.assignee = v)));
-    new Setting(el).setName("提出人").addText((t) => t.setValue(this.requester).onChange((v) => (this.requester = v)));
+    personSetting(el, this.plugin, "負責人", this.assignee, (v) => (this.assignee = v));
+    personSetting(el, this.plugin, "提出人", this.requester, (v) => (this.requester = v));
     new Setting(el).setName("截止日").addText((t) => {
       t.inputEl.type = "date";
       t.setValue(this.due).onChange((v) => (this.due = v));
@@ -155,4 +155,22 @@ export function renderDepPicker(el: HTMLElement, cards: BoardCard[], deps: Set<s
     for (const c of shown) row(c.id, c.title, c.status === "done" ? ["ob-dep-done", "已完成"] : undefined);
   };
   render();
+}
+
+/** 負責人 / 提出人欄位：輸入框左邊即時顯示頭像（新增與編輯共用）。 */
+export function personSetting(el: HTMLElement, plugin: BoardPlugin, label: string, value: string, onChange: (v: string) => void): Setting {
+  return new Setting(el).setName(label).addText((t) => {
+    t.inputEl.parentElement?.addClass("ob-person-input");
+    const slot = createSpan("ob-person-avatar");
+    t.inputEl.before(slot);
+    const paint = (v: string) => {
+      slot.empty();
+      plugin.avatar(slot, v.trim() || null, { size: "s", tooltip: "" });
+    };
+    t.setValue(value).onChange((v) => {
+      onChange(v);
+      paint(v);
+    });
+    paint(value);
+  });
 }

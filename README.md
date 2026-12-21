@@ -16,12 +16,13 @@
 docs/format.md          便條紙格式規格（plugin 也照這份）
 src/core/card.ts        解析／寫回 frontmatter（保留未知欄位、註解、內文）
 src/core/graph.ts       依賴圖：Kahn 拓撲排序、循環偵測、缺少的依賴
+src/core/avatar.ts      頭像的名字首字與顏色
 src/core/rules.ts       id 編號（含內建類型前綴）、名稱/日期檢查、截止日狀態
 src/core/board.ts       便條板資料夾讀寫（Node fs，給 MCP 用；原子寫入、建立／編輯／完成）
 src/core/*.test.ts      單元測試（node:test）
 src/mcp/server.ts       MCP server（stdio）
 src/scripts/smoke.ts    端對端測試：暫存 vault + MCP SDK client 呼叫每個 tool
-src/plugin/             Obsidian plugin（main / view / modal / store / presence / styles.css / manifest.json）
+src/plugin/             Obsidian plugin（main / view / modal / card-modal / avatar / store / presence / styles.css / manifest.json）
 scripts/build-plugin.mjs   esbuild 打包 plugin → dist/plugin/
 scripts/install-plugin.mjs 把 dist/plugin 複製到 vault 的 .obsidian/plugins/obsidian-board/
 ```
@@ -113,6 +114,7 @@ npm run install-plugin -- --vault "/絕對路徑/MyVault"
 3. 同頁點 plugin 的設定（齒輪）：
    - **便條板資料夾**：vault 內路徑，例 `便條板` 或 `posts/便條板`，要和 Relay 共享的資料夾一致。
    - **我的名字**：和 assignee / requester 的寫法一致（例 `A`）。不填就不會顯示／寫入「誰在看哪張」。
+   - **頭像**（選填）：便條板上出現過的每個人一列，可填 vault 內的圖片路徑（輸入時會建議 vault 裡的圖片）。不填就用名字第一個字（中文取第一個字、英文取首字母）＋依名字算出的固定顏色。只存在這台電腦的 plugin 設定（data.json），不寫進便條紙；兩台要一樣就各自設定。
 4. 左側 ribbon 的便利貼圖示，或命令面板（Cmd/Ctrl+P）「便條板: 開啟便條板」。
 
 ### 使用
@@ -120,8 +122,8 @@ npm run install-plugin -- --vault "/絕對路徑/MyVault"
 | 功能 | 說明 |
 |---|---|
 | 依類型分欄 | 每個類型資料夾一欄、一個顏色；欄內依拓撲順序由上到下；完成的收在欄底「已完成」 |
-| 可以先做 | 一條清單：可以開始的在上（依層級、due、created），等待中的變灰並寫「等待：design-001…」，已完成收起來 |
-| 卡片 | title、id、負責人、提出人、截止日（3 天內「快到期」橘色、過期紅底）、依賴數、「A 在看」；指派給我的卡有外框 |
+| 可以先做 | 一條清單：可以開始的在上（依層級、due、created），等待中的變灰（鎖頭 + 未完成依賴數，hover 看在等哪幾張），已完成收起來 |
+| 卡片 | id、標題；底列左邊是精簡的截止日（`12/28`，3 天內橘色、過期紅底）與依賴（🔗 數量；有未完成的顯示鎖頭與「未完成/全部」、循環或缺少顯示警告），右下角是負責人頭像（自己的有 accent 外圈、沒指派是虛線圓）。hover 看細節（「負責：名字」、依賴在等哪幾張）；提出人只在彈出視窗顯示。有人在看時右上角顯示 👁 + 對方頭像 |
 | 點卡片 | 在便條板上彈出視窗：標題、類型、狀態按鈕、負責人／提出人／截止日、依賴（點了跳到那張）、Markdown 內文。Esc 或點外面關閉 |
 | 視窗內「編輯」 | 改標題、狀態、負責人、提出人、截止日、依賴、內文；Cmd/Ctrl+Enter 存檔。只寫有改的欄位（`vault.process`），編輯中內文被別人改過會拒絕存檔並提示，不會蓋掉對方；有未存修改時關閉會先確認 |
 | 開啟原始筆記 | 視窗裡的按鈕；或 Cmd/Ctrl+點卡片、中鍵點卡片，直接在新分頁開該 md 檔 |
@@ -130,6 +132,7 @@ npm run install-plugin -- --vault "/絕對路徑/MyVault"
 | 警告列 | 循環依賴（`a → b → c → a`）、依賴不存在、id 重複、frontmatter 壞掉 |
 | 只看指派給我 | 只顯示 assignee = 我的名字 的卡 |
 | 自動更新 | 便條板資料夾內任何檔案變動（自己改、MCP 從外部寫入、Relay 同步進來）都會重新整理畫面 |
+| 線上 | 工具列右邊顯示線上的人的頭像（右下小綠點） |
 | 誰在看哪張 | 寫 `_presence/<我的名字>.md`（開檔或開便條紙視窗時 + 每 30 秒），讀別人的；2 分鐘沒更新視為離線。格式見 docs/format.md |
 
 在 Obsidian 編輯器／屬性面板手動把 status 改成 done 時，plugin 也會補上 `done_at`（只對你目前正在編輯的檔案做，避免兩台電腦同時寫同一個同步進來的檔案）。
@@ -145,6 +148,7 @@ npm run install-plugin -- --vault "/絕對路徑/MyVault"
 | 點便條紙：檢視 | ![](docs/screenshots/card-modal-light.png) | ![](docs/screenshots/card-modal-dark.png) |
 | 點便條紙：編輯 | ![](docs/screenshots/card-edit-light.png) | ![](docs/screenshots/card-edit-dark.png) |
 | 新增便條紙 | ![](docs/screenshots/create-modal-light.png) | ![](docs/screenshots/create-modal-dark.png) |
+| 設定（頭像） | ![](docs/screenshots/settings-light.png) | ![](docs/screenshots/settings-dark.png) |
 
 ## MCP tools
 

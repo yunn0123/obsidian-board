@@ -1,4 +1,5 @@
-import { App, debounce, Plugin, PluginSettingTab, Setting, TAbstractFile, TFile } from "obsidian";
+import { AbstractInputSuggest, App, debounce, Plugin, PluginSettingTab, Setting, TAbstractFile, TFile } from "obsidian";
+import { AvatarOptions, avatarImage, renderAvatar } from "./avatar";
 import { CardModal } from "./card-modal";
 import { CreateCardModal } from "./modal";
 import { HEARTBEAT_MS, Presence } from "./presence";
@@ -10,9 +11,11 @@ export interface BoardSettings {
   myName: string;
   mode: "columns" | "ready";
   onlyMine: boolean;
+  /** 名字 → 頭像圖片（vault 內路徑）。只存在 plugin 設定，不寫進便條紙。 */
+  avatars: Record<string, string>;
 }
 
-const DEFAULTS: BoardSettings = { boardFolder: "便條板", myName: "", mode: "columns", onlyMine: false };
+const DEFAULTS: BoardSettings = { boardFolder: "便條板", myName: "", mode: "columns", onlyMine: false, avatars: {} };
 
 export default class BoardPlugin extends Plugin {
   settings!: BoardSettings;
@@ -116,8 +119,19 @@ export default class BoardPlugin extends Plugin {
     new CreateCardModal(this.app, this, snap).open();
   }
 
+  /** 畫某人的頭像（有設定圖片就用圖片）。 */
+  avatar(parent: HTMLElement, name: string | null | undefined, opts?: AvatarOptions): HTMLElement {
+    const img = name ? avatarImage(this.app, this.settings.avatars, name) : null;
+    return renderAvatar(parent, name, img, opts);
+  }
+
+  refreshViews() {
+    this.forEachView((v) => void v.refresh());
+  }
+
   async loadSettings() {
     this.settings = Object.assign({}, DEFAULTS, await this.loadData());
+    this.settings.avatars = { ...(this.settings.avatars ?? {}) };
   }
 
   async saveSettings() {
@@ -133,6 +147,7 @@ class BoardSettingTab extends PluginSettingTab {
   display() {
     const { containerEl } = this;
     containerEl.empty();
+    containerEl.addClass("ob-settings");
     new Setting(containerEl)
       .setName("便條板資料夾")
       .setDesc("vault 內的路徑，例：便條板 或 posts/便條板。要和 Relay 共享的資料夾一致。")
@@ -143,7 +158,7 @@ class BoardSettingTab extends PluginSettingTab {
           .onChange(async (v) => {
             this.plugin.settings.boardFolder = v.trim().replace(/\/+$/, "") || "便條板";
             await this.plugin.saveSettings();
-            this.refreshViews();
+            this.plugin.refreshViews();
           }),
       );
     new Setting(containerEl)
@@ -153,14 +168,74 @@ class BoardSettingTab extends PluginSettingTab {
         t.setValue(this.plugin.settings.myName).onChange(async (v) => {
           this.plugin.settings.myName = v.trim();
           await this.plugin.saveSettings();
-          this.refreshViews();
+          this.plugin.refreshViews();
         }),
       );
+    void this.renderAvatars(containerEl.createDiv());
   }
 
-  private refreshViews() {
-    for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE)) {
-      if (leaf.view instanceof BoardView) void leaf.view.refresh();
+  /** 頭像：便條板上出現過的每個人一列，可指定 vault 內的圖片；不填就用首字。 */
+  private async renderAvatars(el: HTMLElement) {
+    new Setting(el)
+      .setHeading()
+      .setName("頭像")
+      .setDesc("預設顯示名字的第一個字；要用照片就填 vault 內的圖片路徑（例：附件/ben.png）。只存在這台電腦的 plugin 設定，不會寫進便條紙。");
+    const s = this.plugin.settings;
+    const snap = await this.plugin.store.load();
+    const names = new Set<string>();
+    if (s.myName) names.add(s.myName);
+    for (const c of snap.cards) for (const n of [c.assignee, c.requester]) if (n?.trim()) names.add(n.trim());
+    for (const n of Object.keys(s.avatars)) names.add(n);
+    if (!names.size) {
+      el.createDiv({ cls: "setting-item-description", text: "便條板上還沒有任何負責人或提出人。" });
+      return;
     }
+    for (const name of [...names].sort((a, b) => a.localeCompare(b))) {
+      const row = new Setting(el).setName(name);
+      const preview = row.nameEl.createSpan("ob-settings-avatar");
+      row.nameEl.prepend(preview);
+      const paint = () => {
+        preview.empty();
+        this.plugin.avatar(preview, name, { size: "m", tooltip: "" });
+        const path = s.avatars[name];
+        row.setDesc(path && !(this.app.vault.getAbstractFileByPath(path) instanceof TFile) ? "找不到這個檔案，先用首字顯示" : "");
+      };
+      row.addText((t) => {
+        t.setPlaceholder("圖片路徑（選填）").setValue(s.avatars[name] ?? "");
+        new ImageSuggest(this.app, t.inputEl, (v) => t.setValue(v).onChanged());
+        t.onChange(async (v) => {
+          const path = v.trim();
+          if (path) s.avatars[name] = path;
+          else delete s.avatars[name];
+          await this.plugin.saveSettings();
+          paint();
+          this.plugin.refreshViews();
+        });
+      });
+      paint();
+    }
+  }
+}
+
+const IMAGE_EXT = new Set(["png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "avif"]);
+
+/** 輸入框下拉建議 vault 內的圖片。 */
+class ImageSuggest extends AbstractInputSuggest<TFile> {
+  constructor(app: App, input: HTMLInputElement, private pick: (path: string) => void) {
+    super(app, input);
+  }
+  getSuggestions(q: string): TFile[] {
+    const query = q.trim().toLowerCase();
+    return this.app.vault
+      .getFiles()
+      .filter((f) => IMAGE_EXT.has(f.extension.toLowerCase()) && f.path.toLowerCase().includes(query))
+      .slice(0, 50);
+  }
+  renderSuggestion(f: TFile, el: HTMLElement) {
+    el.setText(f.path);
+  }
+  selectSuggestion(f: TFile) {
+    this.pick(f.path);
+    this.close();
   }
 }

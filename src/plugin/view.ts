@@ -1,4 +1,4 @@
-import { ItemView, Keymap, setIcon, WorkspaceLeaf } from "obsidian";
+import { ItemView, Keymap, setIcon, setTooltip, WorkspaceLeaf } from "obsidian";
 import { Status, STATUSES } from "../core/card";
 import { formatCycle } from "../core/graph";
 import { dueState, todayLocal } from "../core/rules";
@@ -30,6 +30,13 @@ export function typeTag(parent: HTMLElement, type: string, color?: string): HTML
 /** 狀態 pill（低彩度）。 */
 export function statusPill(parent: HTMLElement, s: Status): HTMLElement {
   return parent.createSpan({ cls: `ob-pill ob-s-${s}`, text: STATUS_LABEL[s] });
+}
+
+/** 2026-12-28 → 12/28；不是今年才顯示年份。 */
+function shortDate(d: string): string {
+  const [y, m, day] = d.split("-");
+  const md = `${Number(m)}/${Number(day)}`;
+  return y === todayLocal().slice(0, 4) ? md : `${y}/${md}`;
 }
 
 function section(parent: HTMLElement, icon: string, label: string, n: number) {
@@ -122,9 +129,10 @@ export class BoardView extends ItemView {
     bar.createDiv("ob-spacer");
     const online = this.others.map((o) => o.name);
     if (online.length) {
-      const o = bar.createSpan({ cls: "ob-online", attr: { "aria-label": `線上：${online.join("、")}` } });
-      o.createSpan("ob-online-dot");
-      o.createSpan({ text: `線上 ${online.join("、")}` });
+      const o = bar.createSpan({ cls: "ob-online" });
+      const stack = o.createSpan("ob-avatar-stack");
+      for (const n of online) this.plugin.avatar(stack, n, { size: "m", tooltip: `${n} 在線上`, cls: "is-online" });
+      o.createSpan({ cls: "ob-online-label", text: "線上" });
     }
 
     const refresh = bar.createEl("button", { cls: "clickable-icon", attr: { "aria-label": "重新整理" } });
@@ -256,41 +264,51 @@ export class BoardView extends ItemView {
     const watchers = this.others.filter((o) => o.card === c.id).map((o) => o.name);
     if (watchers.length) {
       const w = top.createSpan({ cls: "ob-watching" });
-      setIcon(w.createSpan(), "eye");
-      w.createSpan({ text: `${watchers.join("、")} 在看` });
+      setTooltip(w, `${watchers.join("、")} 正在看這張`, { delay: 300 });
+      setIcon(w.createSpan("ob-field-icon"), "eye");
+      const stack = w.createSpan("ob-avatar-stack");
+      for (const n of watchers) this.plugin.avatar(stack, n, { size: "xs", tooltip: "" });
     }
 
     main.createDiv({ cls: "ob-title", text: c.title });
 
-    const meta = main.createDiv("ob-meta");
-    const field = (icon: string, text: string, cls = "", label = "") => {
+    // 底列：左邊精簡的截止日/依賴，右邊負責人頭像；細節都在彈出視窗
+    const foot = main.createDiv("ob-card-foot");
+    const meta = foot.createDiv("ob-meta");
+    const field = (icon: string, text: string, tip: string, cls = "") => {
       const s = meta.createSpan({ cls: `ob-field ${cls}` });
+      setTooltip(s, tip, { delay: 300 });
       setIcon(s.createSpan("ob-field-icon"), icon);
-      if (label) s.createSpan({ cls: "ob-field-label", text: label });
       s.createSpan({ text });
       return s;
     };
-    field("user", c.assignee ?? "—", me && c.assignee === me ? "ob-field-me" : "", "負責");
-    field("message-square", c.requester ?? "—", "", "提出");
     if (c.due) {
       const st = c.status === "done" ? "ok" : dueState(c.due, todayLocal());
-      const label = st === "overdue" ? "已過期 " : st === "soon" ? "快到期 " : "";
-      field("calendar", `${label}${c.due}`, st ? `ob-due-${st}` : "");
+      const note = st === "overdue" ? "（已過期）" : st === "soon" ? "（快到期）" : "";
+      field("calendar", shortDate(c.due), `截止 ${c.due}${note}`, st && st !== "ok" ? `ob-due-${st}` : "");
     }
     if (c.depends_on.length) {
-      const unfinished = c.depends_on.filter((d) => snap.byId.get(d)?.status !== "done").length;
-      field("git-merge", unfinished ? `${c.depends_on.length}（未完成 ${unfinished}）` : `${c.depends_on.length}（皆完成）`, unfinished ? "" : "ob-deps-ok", "依賴");
+      const unfinished = c.depends_on.filter((d) => snap.byId.get(d)?.status !== "done");
+      const problem = blockedInfo && (blockedInfo.in_cycle || blockedInfo.missing.length);
+      const tip = [`依賴 ${c.depends_on.length} 張`];
+      if (blockedInfo?.waiting_on.length) tip.push(`等待：${blockedInfo.waiting_on.join("、")}`);
+      if (blockedInfo?.missing.length) tip.push(`缺少：${blockedInfo.missing.join("、")}`);
+      if (blockedInfo?.in_cycle) tip.push("循環依賴");
+      if (!unfinished.length) tip.push("皆已完成");
+      field(
+        problem ? "alert-triangle" : unfinished.length ? "lock" : "link",
+        unfinished.length ? `${unfinished.length}/${c.depends_on.length}` : `${c.depends_on.length}`,
+        tip.join("\n"),
+        problem ? "ob-deps-problem" : unfinished.length ? "ob-deps-wait" : "ob-deps-ok",
+      );
+    } else if (blockedInfo?.in_cycle) {
+      field("alert-triangle", "循環", "循環依賴", "ob-deps-problem");
     }
-
-    if (blockedInfo) {
-      const parts: string[] = [];
-      if (blockedInfo.waiting_on.length) parts.push(`等待：${blockedInfo.waiting_on.join("、")}`);
-      if (blockedInfo.missing.length) parts.push(`缺少：${blockedInfo.missing.join("、")}`);
-      if (blockedInfo.in_cycle) parts.push("循環依賴");
-      const w = main.createDiv("ob-waiting");
-      setIcon(w.createSpan("ob-field-icon"), blockedInfo.in_cycle || blockedInfo.missing.length ? "alert-triangle" : "lock");
-      w.createSpan({ text: parts.join("　") });
-    }
+    this.plugin.avatar(foot, c.assignee, {
+      size: "s",
+      tooltip: c.assignee ? `負責：${c.assignee}` : "未指派",
+      cls: me && c.assignee === me ? "is-me" : "",
+    });
 
     const btns = card.createDiv("ob-status-btns");
     for (const s of STATUSES) {

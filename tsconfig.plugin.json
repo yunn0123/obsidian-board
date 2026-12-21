@@ -10,5 +10,5 @@
     "esModuleInterop": true,
     "types": []
   },
-  "include": ["src/plugin", "src/core/card.ts", "src/core/graph.ts", "src/core/rules.ts"]
+  "include": ["src/plugin", "src/core/card.ts", "src/core/graph.ts", "src/core/rules.ts", "src/core/avatar.ts"]
 }
