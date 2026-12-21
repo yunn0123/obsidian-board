@@ -95,6 +95,21 @@ export class BoardStore {
     });
   }
 
+  /**
+   * 一次寫入 frontmatter 修改與（可選）新內文，用 vault.process 原子地讀改寫。
+   * body.base 是開始編輯時的內文：若檔案的內文已被別人（Relay / MCP）改過就拒絕，避免蓋掉對方。
+   */
+  async update(file: TFile, patch: CardPatch, body?: { base: string; next: string }): Promise<void> {
+    await this.app.vault.process(file, (text) => {
+      const parsed = parseCard(text, { id: file.basename, type: file.parent?.name ?? "" });
+      if (body && parsed.body !== body.base) {
+        throw new BoardError("內文在你編輯期間被其他人修改了。請先複製你的修改，關閉後重新開啟再編輯。");
+      }
+      applyPatch(parsed.doc, patch);
+      return serialize(parsed.doc, body ? body.next : parsed.body);
+    });
+  }
+
   /** 改狀態；改成 done 時填 done_at，離開 done 時清空。 */
   async setStatus(card: BoardCard, status: Status): Promise<void> {
     if (!STATUSES.includes(status)) return;

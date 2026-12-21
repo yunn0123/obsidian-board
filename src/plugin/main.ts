@@ -1,4 +1,5 @@
 import { App, debounce, Plugin, PluginSettingTab, Setting, TAbstractFile, TFile } from "obsidian";
+import { CardModal } from "./card-modal";
 import { CreateCardModal } from "./modal";
 import { HEARTBEAT_MS, Presence } from "./presence";
 import { BoardStore } from "./store";
@@ -80,7 +81,15 @@ export default class BoardPlugin extends Plugin {
     }
   }
 
+  /** 便條紙 modal 開著時，presence 回報那張卡。 */
+  private viewingCard: string | null = null;
+  setViewingCard(id: string | null) {
+    this.viewingCard = id;
+    this.writePresence();
+  }
+
   private currentCardId(): string | null {
+    if (this.viewingCard) return this.viewingCard;
     const f = this.app.workspace.getActiveFile();
     if (!f || !this.store.isCardPath(f.path)) return null;
     const fm = this.app.metadataCache.getFileCache(f)?.frontmatter;
@@ -96,6 +105,10 @@ export default class BoardPlugin extends Plugin {
     const leaf = existing ?? this.app.workspace.getLeaf("tab");
     if (!existing) await leaf.setViewState({ type: VIEW_TYPE, active: true });
     this.app.workspace.revealLeaf(leaf);
+  }
+
+  openCard(file: TFile) {
+    new CardModal(this.app, this, file).open();
   }
 
   async openCreateModal() {

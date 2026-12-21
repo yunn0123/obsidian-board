@@ -1,4 +1,4 @@
-import { ItemView, setIcon, WorkspaceLeaf } from "obsidian";
+import { ItemView, Keymap, setIcon, WorkspaceLeaf } from "obsidian";
 import { Status, STATUSES } from "../core/card";
 import { formatCycle } from "../core/graph";
 import { dueState, todayLocal } from "../core/rules";
@@ -8,8 +8,14 @@ import { BoardCard, Snapshot } from "./store";
 
 export const VIEW_TYPE = "obsidian-board-view";
 
-const STATUS_LABEL: Record<Status, string> = { todo: "待辦", doing: "進行中", done: "完成" };
+export const STATUS_LABEL: Record<Status, string> = { todo: "待辦", doing: "進行中", done: "完成" };
 const PALETTE = ["yellow", "blue", "green", "pink", "purple", "orange", "cyan", "red"];
+
+/** 類型的顏色（types 已由 store 排好序）。 */
+export function typeColor(type: string, types: string[]): string {
+  const i = types.indexOf(type);
+  return PALETTE[(i < 0 ? 0 : i) % PALETTE.length];
+}
 
 type Mode = "columns" | "ready";
 
@@ -125,13 +131,7 @@ export class BoardView extends ItemView {
   }
 
   private colorOf(type: string, types: string[]): string {
-    const i = this.orderedTypes(types).indexOf(type);
-    return PALETTE[(i < 0 ? 0 : i) % PALETTE.length];
-  }
-
-  /** store 已依內建類型優先排序。 */
-  private orderedTypes(types: string[]): string[] {
-    return types;
+    return typeColor(type, types);
   }
 
   /** 拓撲順序的排名：order 在前、卡死的其次、done 最後。 */
@@ -144,7 +144,7 @@ export class BoardView extends ItemView {
 
   private renderColumns(body: HTMLElement, snap: Snapshot) {
     const rank = this.rank(snap);
-    const types = this.orderedTypes(snap.types);
+    const types = snap.types;
     if (!types.length) {
       body.createDiv({ cls: "ob-empty", text: "還沒有任何類型。按「新增便條紙」建立第一張。" });
       return;
@@ -209,9 +209,15 @@ export class BoardView extends ItemView {
         me && c.assignee === me ? "is-mine" : "",
       ].filter(Boolean),
     });
+    // 點一下：在便條板上開 modal；Cmd/Ctrl+點擊或中鍵：照舊在新分頁開原始筆記
     card.onclick = (evt) => {
       if ((evt.target as HTMLElement).closest(".ob-status-btns")) return;
-      this.app.workspace.getLeaf("tab").openFile(c.file);
+      if (Keymap.isModEvent(evt)) void this.app.workspace.getLeaf("tab").openFile(c.file);
+      else this.plugin.openCard(c.file);
+    };
+    card.onauxclick = (evt) => {
+      if (evt.button !== 1 || (evt.target as HTMLElement).closest(".ob-status-btns")) return;
+      void this.app.workspace.getLeaf("tab").openFile(c.file);
     };
 
     const top = card.createDiv("ob-card-top");

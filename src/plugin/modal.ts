@@ -1,7 +1,7 @@
 import { App, Modal, Notice, Setting } from "obsidian";
 import { BUILTIN_PREFIXES, defaultPrefix } from "../core/rules";
 import type BoardPlugin from "./main";
-import { Snapshot } from "./store";
+import { BoardCard, Snapshot } from "./store";
 
 const NEW_TYPE = "__new__";
 
@@ -14,7 +14,6 @@ export class CreateCardModal extends Modal {
   private requester: string;
   private due = "";
   private deps = new Set<string>();
-  private depFilter = "";
   private errorEl!: HTMLElement;
 
   constructor(app: App, private plugin: BoardPlugin, private snap: Snapshot) {
@@ -74,36 +73,7 @@ export class CreateCardModal extends Modal {
       t.setValue(this.due).onChange((v) => (this.due = v));
     });
 
-    const depSetting = new Setting(el).setName("依賴").setDesc(`已選 ${this.deps.size} 張；這些完成後才能開始`);
-    depSetting.addSearch((s) =>
-      s.setPlaceholder("篩選 id / 標題").setValue(this.depFilter).onChange((v) => {
-        this.depFilter = v;
-        renderDeps();
-      }),
-    );
-    const depList = el.createDiv("ob-dep-list");
-    const renderDeps = () => {
-      depList.empty();
-      const q = this.depFilter.trim().toLowerCase();
-      const cards = [...this.snap.byId.values()]
-        .filter((c) => !q || c.id.includes(q) || c.title.toLowerCase().includes(q) || this.deps.has(c.id))
-        .sort((a, b) => Number(a.status === "done") - Number(b.status === "done") || a.id.localeCompare(b.id));
-      if (!cards.length) depList.createDiv({ cls: "ob-empty-col", text: "沒有符合的便條紙" });
-      for (const c of cards) {
-        const row = depList.createEl("label", { cls: "ob-dep-row" });
-        const cb = row.createEl("input", { type: "checkbox" });
-        cb.checked = this.deps.has(c.id);
-        cb.onchange = () => {
-          if (cb.checked) this.deps.add(c.id);
-          else this.deps.delete(c.id);
-          depSetting.setDesc(`已選 ${this.deps.size} 張；這些完成後才能開始`);
-        };
-        row.createSpan({ cls: "ob-id", text: c.id });
-        row.createSpan({ text: c.title });
-        if (c.status === "done") row.createSpan({ cls: "ob-dep-done", text: "已完成" });
-      }
-    };
-    renderDeps();
+    renderDepPicker(el, [...this.snap.byId.values()], this.deps);
 
     this.errorEl = el.createDiv("ob-modal-error");
 
@@ -142,4 +112,45 @@ export class CreateCardModal extends Modal {
   onClose() {
     this.contentEl.empty();
   }
+}
+
+/** 依賴選擇器（新增與編輯共用）：直接修改 deps。exclude 為自己的 id。 */
+export function renderDepPicker(el: HTMLElement, cards: BoardCard[], deps: Set<string>, exclude?: string): void {
+  let filter = "";
+  const desc = () => `已選 ${deps.size} 張；這些完成後才能開始`;
+  const depSetting = new Setting(el).setName("依賴").setDesc(desc());
+  depSetting.addSearch((s) =>
+    s.setPlaceholder("篩選 id / 標題").onChange((v) => {
+      filter = v;
+      render();
+    }),
+  );
+  const depList = el.createDiv("ob-dep-list");
+  const render = () => {
+    depList.empty();
+    const q = filter.trim().toLowerCase();
+    const shown = cards
+      .filter((c) => c.id !== exclude)
+      .filter((c) => !q || c.id.includes(q) || c.title.toLowerCase().includes(q) || deps.has(c.id))
+      .sort((a, b) => Number(deps.has(b.id)) - Number(deps.has(a.id)) || Number(a.status === "done") - Number(b.status === "done") || a.id.localeCompare(b.id));
+    // 已選但不存在的 id 也列出來，才取消得掉
+    const missing = [...deps].filter((d) => !cards.some((c) => c.id === d));
+    if (!shown.length && !missing.length) depList.createDiv({ cls: "ob-empty-col", text: "沒有符合的便條紙" });
+    const row = (id: string, title: string, note?: [string, string]) => {
+      const r = depList.createEl("label", { cls: "ob-dep-row" });
+      const cb = r.createEl("input", { type: "checkbox" });
+      cb.checked = deps.has(id);
+      cb.onchange = () => {
+        if (cb.checked) deps.add(id);
+        else deps.delete(id);
+        depSetting.setDesc(desc());
+      };
+      r.createSpan({ cls: "ob-id", text: id });
+      r.createSpan({ text: title });
+      if (note) r.createSpan({ cls: note[0], text: note[1] });
+    };
+    for (const id of missing) row(id, "", ["ob-dep-missing", "不存在"]);
+    for (const c of shown) row(c.id, c.title, c.status === "done" ? ["ob-dep-done", "已完成"] : undefined);
+  };
+  render();
 }

@@ -122,13 +122,15 @@ npm run install-plugin -- --vault "/絕對路徑/MyVault"
 | 依類型分欄 | 每個類型資料夾一欄、一個顏色；欄內依拓撲順序由上到下；完成的收在欄底「已完成」 |
 | 可以先做 | 一條清單：可以開始的在上（依層級、due、created），等待中的變灰並寫「等待：design-001…」，已完成收起來 |
 | 卡片 | title、id、負責人、提出人、截止日（3 天內「快到期」橘色、過期紅底）、依賴數、「A 在看」；指派給我的卡有外框 |
-| 點卡片 | 在新分頁開啟該 md 檔 |
+| 點卡片 | 在便條板上彈出視窗：標題、類型、狀態按鈕、負責人／提出人／截止日、依賴（點了跳到那張）、Markdown 內文。Esc 或點外面關閉 |
+| 視窗內「編輯」 | 改標題、狀態、負責人、提出人、截止日、依賴、內文；Cmd/Ctrl+Enter 存檔。只寫有改的欄位（`vault.process`），編輯中內文被別人改過會拒絕存檔並提示，不會蓋掉對方；有未存修改時關閉會先確認 |
+| 開啟原始筆記 | 視窗裡的按鈕；或 Cmd/Ctrl+點卡片、中鍵點卡片，直接在新分頁開該 md 檔 |
 | 待辦/進行中/完成 按鈕 | 直接改 status；改成完成會填 `done_at`，改回來會清掉 |
 | 新增便條紙 | 標題、類型（既有、內建或新類型＋前綴）、負責人、提出人（預設我的名字）、截止日、依賴（可篩選勾選）；id 規則與依賴／循環檢查和 MCP 相同 |
 | 警告列 | 循環依賴（`a → b → c → a`）、依賴不存在、id 重複、frontmatter 壞掉 |
 | 只看指派給我 | 只顯示 assignee = 我的名字 的卡 |
 | 自動更新 | 便條板資料夾內任何檔案變動（自己改、MCP 從外部寫入、Relay 同步進來）都會重新整理畫面 |
-| 誰在看哪張 | 寫 `_presence/<我的名字>.md`（開檔時 + 每 30 秒），讀別人的；2 分鐘沒更新視為離線。格式見 docs/format.md |
+| 誰在看哪張 | 寫 `_presence/<我的名字>.md`（開檔或開便條紙視窗時 + 每 30 秒），讀別人的；2 分鐘沒更新視為離線。格式見 docs/format.md |
 
 在 Obsidian 編輯器／屬性面板手動把 status 改成 done 時，plugin 也會補上 `done_at`（只對你目前正在編輯的檔案做，避免兩台電腦同時寫同一個同步進來的檔案）。
 
@@ -137,6 +139,10 @@ npm run install-plugin -- --vault "/絕對路徑/MyVault"
 | 依類型分欄（深色） | 可以先做 | 新增便條紙 |
 |---|---|---|
 | ![](docs/screenshots/columns-dark.png) | ![](docs/screenshots/ready-light.png) | ![](docs/screenshots/create-modal.png) |
+
+| 點便條紙：檢視 | 點便條紙：編輯 |
+|---|---|
+| ![](docs/screenshots/card-modal.png) | ![](docs/screenshots/card-modal-edit.png) |
 
 ## MCP tools
 

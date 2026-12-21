@@ -241,3 +241,90 @@
 .ob-dep-done { color: var(--color-green); font-size: var(--font-ui-smaller); }
 .ob-modal-error { color: var(--text-error); min-height: 1.2em; margin-top: 6px; }
 .ob-card.is-wide .ob-status-btns { max-width: 260px; }
+
+/* 便條紙 modal（點便條紙時開啟） */
+.ob-card-modal {
+  width: min(720px, 92vw);
+  border-top: 6px solid var(--ob-c);
+}
+.ob-cm-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+.ob-cm-top .ob-cm-status { margin: 0 0 0 auto; min-width: 210px; }
+.ob-cm-grid {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 6px 14px;
+  font-size: var(--font-ui-small);
+  padding: 10px 12px;
+  border-radius: var(--radius-m);
+  background: rgba(var(--ob-rgb), 0.12);
+}
+.ob-cm-key {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--text-muted);
+}
+.ob-cm-val { color: var(--text-normal); }
+.ob-cm-val.ob-due-overdue { justify-self: start; }
+.ob-cm-deps { display: flex; flex-wrap: wrap; gap: 6px; }
+.ob-cm-dep {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: auto;
+  padding: 2px 8px;
+  font-size: var(--font-ui-smaller);
+  border-left: 3px solid var(--ob-c);
+  background: var(--background-primary);
+  box-shadow: none;
+}
+.ob-cm-dep.is-done { opacity: 0.6; }
+.ob-cm-dep.is-done > span:nth-child(2) { text-decoration: line-through; }
+.ob-cm-dep.is-missing { color: var(--text-error); padding: 2px 8px; }
+.ob-cm-dep-status { color: var(--text-faint); }
+.ob-dep-missing { color: var(--text-error); font-size: var(--font-ui-smaller); }
+.ob-card-modal .ob-waiting { margin-top: 8px; }
+.ob-cm-body {
+  margin-top: 14px;
+  padding-top: 10px;
+  border-top: 1px solid var(--background-modifier-border);
+  max-height: 45vh;
+  overflow-y: auto;
+  user-select: text;
+}
+.ob-cm-label { font-size: var(--font-ui-small); color: var(--text-muted); margin: 10px 0 4px; }
+.ob-cm-textarea {
+  width: 100%;
+  min-height: 200px;
+  font-family: var(--font-monospace);
+  font-size: var(--font-ui-small);
+  resize: vertical;
+}
+.ob-cm-foot { border-top: none; padding-top: 12px; }
+.ob-cm-stale {
+  font-size: var(--font-ui-small);
+  color: var(--color-orange);
+  background: rgba(var(--color-orange-rgb), 0.12);
+  border-radius: var(--radius-s);
+  padding: 6px 10px;
+  margin-bottom: 8px;
+}
+.ob-cm-confirm {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  justify-content: flex-end;
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: var(--radius-s);
+  background: rgba(var(--color-red-rgb), 0.1);
+  font-size: var(--font-ui-small);
+}
+.ob-card-modal .setting-item { padding: 8px 0; }
+.ob-card-modal .modal-title { font-size: var(--font-ui-large); }
