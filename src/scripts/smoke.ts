@@ -48,7 +48,14 @@ await call("edit_card", { id: design.id, depends_on: [dev.id] }, true);
 await call("edit_card", { id: dev.id, status: "doing", body: "改過的內文\n\n- [ ] 寫測試" });
 await call("list_types", {});
 await call("list_cards", { type: "程式開發" });
-await call("get_card", { id: dev.id });
+await call("add_comment", { id: dev.id, author: "A", text: "API 規格\n放在 wiki" });
+await call("add_comment", { id: dev.id, author: "B", text: "收到" });
+await call("add_comment", { id: dev.id, author: "B", text: "  " }, true);
+const got = await call("get_card", { id: dev.id });
+if (got?.comments?.length !== 2 || got.comments[0].text !== "API 規格 放在 wiki" || got.status !== "doing") {
+  failed = true;
+  console.log("!!! add_comment 後 comments / status 不對");
+}
 await call("next_cards", {});
 await call("finish_card", { id: design.id, repo: "me/app", pr: 3, commit: "abc1234" });
 await call("next_cards", {});

@@ -1,5 +1,6 @@
 import { ItemView, Keymap, setIcon, setTooltip, WorkspaceLeaf } from "obsidian";
 import { Status, STATUSES } from "../core/card";
+import { latestComment, parseComments, relativeTime } from "../core/comments";
 import { formatCycle } from "../core/graph";
 import { dueState, todayLocal } from "../core/rules";
 import type BoardPlugin from "./main";
@@ -315,6 +316,16 @@ export class BoardView extends ItemView {
     }
 
     main.createDiv({ cls: "ob-title", text: c.title });
+
+    // 最新一則留言：頭像 + 截斷內容 + 相對時間；沒有留言就不顯示
+    const last = latestComment(parseComments(c.body));
+    if (last) {
+      const lc = main.createDiv("ob-last-comment");
+      this.plugin.avatar(lc, last.author, { size: "xs", tooltip: last.author });
+      lc.createSpan({ cls: "ob-lc-text", text: last.text });
+      const t = lc.createSpan({ cls: "ob-lc-time", text: relativeTime(last.at) });
+      setTooltip(t, last.at, { delay: 300 });
+    }
 
     // 底列：左邊精簡的截止日/依賴，右邊負責人頭像；細節都在彈出視窗
     const foot = main.createDiv("ob-card-foot");

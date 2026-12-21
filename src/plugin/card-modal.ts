@@ -1,7 +1,8 @@
 // 在便條板上直接看 / 編輯一張便條紙的 modal。
 // 寫檔一律走 store.update（vault.process），只寫有改的欄位，內文被別人改過就拒絕，避免和 Relay 同步互蓋。
-import { App, Component, EventRef, Keymap, MarkdownRenderer, Modal, Notice, setIcon, Setting, TFile } from "obsidian";
+import { App, Component, EventRef, Keymap, MarkdownRenderer, Modal, Notice, setIcon, Setting, setTooltip, TFile } from "obsidian";
 import { CardPatch, nowIso, parseCard, Status, STATUSES } from "../core/card";
+import { parseComments, relativeTime, stripComments } from "../core/comments";
 import { validateDependencies } from "../core/graph";
 import { BoardError, dueState, todayLocal, validateDue } from "../core/rules";
 import type BoardPlugin from "./main";
@@ -30,6 +31,10 @@ export class CardModal extends Modal {
   private saving = false;
   private renderComp = new Component();
   private refs: EventRef[] = [];
+  /** 留言輸入框的草稿：對方同步進來導致重畫時保留 */
+  private commentDraft = "";
+  private sendingComment = false;
+  private focusComment = false;
 
   constructor(app: App, private plugin: BoardPlugin, private file: TFile) {
     super(app);
@@ -65,6 +70,7 @@ export class CardModal extends Modal {
   private async show(file: TFile) {
     this.file = file;
     this.base = this.draft = null;
+    this.commentDraft = "";
     await this.reload();
   }
 
@@ -89,6 +95,8 @@ export class CardModal extends Modal {
 
   private render() {
     const el = this.contentEl;
+    // 正在打留言時被同步重畫：保留焦點
+    if (el.ownerDocument.activeElement?.classList.contains("ob-comment-input")) this.focusComment = true;
     this.renderComp.unload();
     this.renderComp = new Component();
     this.renderComp.load();
@@ -189,8 +197,9 @@ export class CardModal extends Modal {
 
     el.createDiv({ cls: "ob-cm-label", text: "內文" });
     const body = el.createDiv("ob-cm-body markdown-rendered");
-    if (c.body.trim()) {
-      void MarkdownRenderer.render(this.app, c.body, body, this.file.path, this.renderComp);
+    const mainBody = stripComments(c.body);
+    if (mainBody.trim()) {
+      void MarkdownRenderer.render(this.app, mainBody, body, this.file.path, this.renderComp);
       // 內文裡的 [[連結]]：開在新分頁並關掉 modal
       body.addEventListener("click", (evt) => {
         const a = (evt.target as HTMLElement).closest("a.internal-link");
@@ -201,6 +210,8 @@ export class CardModal extends Modal {
         void this.app.workspace.openLinkText(href, this.file.path, Keymap.isModEvent(evt) || "tab");
       });
     } else body.createDiv({ cls: "ob-empty", text: "（沒有內文）" });
+
+    this.renderComments(el, c);
 
     const foot = new Setting(el).setClass("ob-cm-foot");
     foot.addButton((b) =>
@@ -216,6 +227,77 @@ export class CardModal extends Modal {
         .setCta()
         .onClick(() => this.startEdit()),
     );
+  }
+
+  // ---------- 留言 ----------
+
+  /** 留言舊→新（和檔案順序一樣，像聊天室：最新的在最下面、緊貼輸入框）。 */
+  private renderComments(el: HTMLElement, c: BoardCard) {
+    const comments = parseComments(c.body);
+    const label = el.createDiv({ cls: "ob-cm-label ob-cm-comments-label" });
+    label.createSpan({ text: "留言" });
+    if (comments.length) label.createSpan({ cls: "ob-col-count", text: `${comments.length}` });
+    const list = el.createDiv("ob-cm-comments");
+    if (!comments.length) list.createDiv({ cls: "ob-empty", text: "還沒有留言" });
+    for (const m of comments) {
+      const row = list.createDiv("ob-comment");
+      this.plugin.avatar(row, m.author, { size: "m", tooltip: "" });
+      const bubble = row.createDiv("ob-comment-main");
+      const head = bubble.createDiv("ob-comment-head");
+      head.createSpan({ cls: "ob-comment-author", text: m.author });
+      const t = head.createSpan({ cls: "ob-comment-time", text: relativeTime(m.at) });
+      setTooltip(t, m.at, { delay: 300 });
+      bubble.createDiv({ cls: "ob-comment-text", text: m.text });
+    }
+
+    const me = this.plugin.settings.myName.trim();
+    const form = el.createDiv("ob-comment-form");
+    this.plugin.avatar(form, me || null, { size: "m", tooltip: me });
+    const input = form.createEl("input", {
+      type: "text",
+      cls: "ob-comment-input",
+      attr: { placeholder: me ? "寫留言…（Enter 送出）" : "先到 plugin 設定填「我的名字」才能留言" },
+    });
+    input.disabled = !me;
+    input.value = this.commentDraft;
+    const send = form.createEl("button", { cls: "mod-cta", text: "送出" });
+    const sync = () => (send.disabled = !me || !input.value.trim() || this.sendingComment);
+    input.oninput = () => {
+      this.commentDraft = input.value;
+      sync();
+    };
+    const submit = async () => {
+      const text = input.value.trim();
+      if (!me || !text || this.sendingComment) return;
+      this.sendingComment = true;
+      sync();
+      try {
+        await this.plugin.store.addComment(this.file, me, text);
+        this.commentDraft = "";
+        this.focusComment = true;
+        await this.reload();
+      } catch (e) {
+        new Notice(`留言失敗：${e instanceof Error ? e.message : String(e)}`);
+      } finally {
+        this.sendingComment = false;
+        sync();
+      }
+    };
+    input.onkeydown = (evt) => {
+      if (evt.key === "Enter" && !evt.isComposing && !evt.shiftKey) {
+        evt.preventDefault();
+        void submit();
+      }
+    };
+    send.onclick = () => void submit();
+    sync();
+    if (this.focusComment) {
+      this.focusComment = false;
+      window.setTimeout(() => {
+        input.focus();
+        list.scrollTop = list.scrollHeight;
+      }, 0);
+    }
   }
 
   private openSource() {

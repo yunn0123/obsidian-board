@@ -8,6 +8,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { z } from "zod";
 import { Board, BoardError, LoadedCard } from "../core/board.js";
 import { STATUSES } from "../core/card.js";
+import { parseComments } from "../core/comments.js";
 
 export const DEFAULT_FOLDER = "便條板";
 
@@ -37,7 +38,8 @@ function summary(c: LoadedCard) {
 
 function full(c: LoadedCard) {
   const { warnings, ...rest } = c;
-  return warnings.length ? { ...rest, warnings } : rest;
+  const comments = parseComments(c.body);
+  return { ...rest, ...(comments.length ? { comments } : {}), ...(warnings.length ? { warnings } : {}) };
 }
 
 function ok(data: unknown) {
@@ -181,6 +183,21 @@ export function createServer(boardDir: string): McpServer {
       const dependents = new Set(cards.filter((c) => c.depends_on.includes(card.id)).map((c) => c.id));
       return { card: full(card), now_ready: p.ready.filter((id) => dependents.has(id)) };
     }),
+  );
+
+  server.registerTool(
+    "add_comment",
+    {
+      description:
+        "在便條紙加一則留言：寫在內文最後的「## 留言」區塊，一行 `- 名字 · YYYY-MM-DD HH:mm · 內容`（本地時間）。" +
+        "只新增一行，不動其它內容；內容的換行會變成空白。get_card 會回傳 comments（依檔案順序，舊→新）。",
+      inputSchema: {
+        id: z.string(),
+        author: z.string().describe("留言者名字，和 assignee / requester 的寫法一致"),
+        text: z.string().describe("留言內容（單行）"),
+      },
+    },
+    wrap(async (a: { id: string; author: string; text: string }) => full(await board.addComment(a.id, a.author, a.text))),
   );
 
   server.registerTool(

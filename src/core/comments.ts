@@ -1,0 +1,123 @@
+// 留言：寫在內文最後的「## 留言」區塊，每則一行，人也好手寫。
+//
+//   ## 留言
+//
+//   - 小安 · 2026-12-21 14:30 · 設計稿放在 Figma 了
+//   - Ben · 2026-12-21 15:02 · 收到，明天接
+//
+// 區塊從 `## 留言` 到下一個一、二級標題（或檔尾）。分隔符號用 `·`（手寫也可用 `|`）。
+// 時間是本地時間 `YYYY-MM-DD HH:mm`。新的留言加在區塊最後（舊→新），對方同時加留言時
+// 只是各自多一行，Relay 合併也不容易衝突。不符合格式的行會原樣保留、不當成留言。
+
+import { splitFrontmatter } from "./card.js";
+
+export const COMMENTS_HEADING = "## 留言";
+
+export interface Comment {
+  author: string;
+  /** `YYYY-MM-DD HH:mm`（本地時間） */
+  at: string;
+  text: string;
+}
+
+const HEADING_RE = /^##[ \t]+留言[ \t]*$/;
+const END_RE = /^#{1,2}[ \t]/;
+const LINE_RE = /^[-*][ \t]+(.+?)[ \t]*[·|][ \t]*(\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2})[ \t]*[·|][ \t]?(.*)$/;
+
+/** 找出留言區塊的行範圍 [start, end)；start 是標題那一行。沒有則回傳 null。 */
+function sectionRange(lines: string[]): { start: number; end: number } | null {
+  const start = lines.findIndex((l) => HEADING_RE.test(l));
+  if (start < 0) return null;
+  let end = lines.length;
+  for (let i = start + 1; i < lines.length; i++) {
+    if (END_RE.test(lines[i])) {
+      end = i;
+      break;
+    }
+  }
+  return { start, end };
+}
+
+/** 依檔案順序回傳所有留言。 */
+export function parseComments(body: string): Comment[] {
+  const lines = body.split(/\r?\n/);
+  const r = sectionRange(lines);
+  if (!r) return [];
+  const out: Comment[] = [];
+  for (const l of lines.slice(r.start + 1, r.end)) {
+    const m = LINE_RE.exec(l.trimEnd());
+    if (m) out.push({ author: m[1].trim(), at: m[2].replace("T", " "), text: m[3].trim() });
+  }
+  return out;
+}
+
+/** 最新一則：時間最晚的；同時間取檔案中較後面的。 */
+export function latestComment(comments: Comment[]): Comment | null {
+  let best: Comment | null = null;
+  for (const c of comments) if (!best || c.at >= best.at) best = c;
+  return best;
+}
+
+/** 去掉留言區塊後的內文（彈出視窗另外顯示留言）。 */
+export function stripComments(body: string): string {
+  const lines = body.split(/\r?\n/);
+  const r = sectionRange(lines);
+  if (!r) return body;
+  return [...lines.slice(0, r.start), ...lines.slice(r.end)].join("\n").replace(/\s+$/, "") + "\n";
+}
+
+/** 一行留言的文字；內容的換行換成空白、名字不能含分隔符號。 */
+export function formatComment(c: Comment): string {
+  const author = c.author.replace(/[·|\r\n]/g, " ").trim();
+  const text = c.text.replace(/\s*\r?\n\s*/g, " ").trim();
+  return `- ${author} · ${c.at} · ${text}`;
+}
+
+/** 在留言區塊最後加一則；沒有區塊就在內文最後建立。回傳新的內文。 */
+export function appendComment(body: string, c: Comment): string {
+  if (!c.author.trim()) throw new Error("留言需要作者名字");
+  if (!c.text.trim()) throw new Error("留言不可空白");
+  const line = formatComment(c);
+  const lines = body.split(/\r?\n/);
+  const r = sectionRange(lines);
+  if (!r) {
+    const main = body.replace(/\s+$/, "");
+    return `${main ? main + "\n\n" : ""}${COMMENTS_HEADING}\n\n${line}\n`;
+  }
+  // 插在區塊內最後一個非空行之後
+  let at = r.end;
+  while (at > r.start + 1 && !lines[at - 1].trim()) at--;
+  const before = lines.slice(0, at);
+  if (at === r.start + 1) before.push("");
+  const after = lines.slice(at);
+  const out = [...before, line, ...after].join("\n");
+  return out.endsWith("\n") ? out : out + "\n";
+}
+
+/** 對整個檔案（含 frontmatter）加一則留言；frontmatter 一個字都不動。 */
+export function appendCommentToFile(raw: string, c: Comment): string {
+  const { body } = splitFrontmatter(raw);
+  return raw.slice(0, raw.length - body.length) + appendComment(body, c);
+}
+
+/** 本地時間 `YYYY-MM-DD HH:mm`。 */
+export function commentTime(d = new Date()): string {
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
+/** `剛剛`、`5 分鐘前`、`2 小時前`、`昨天`、`3 天前`；超過 30 天顯示日期。 */
+export function relativeTime(at: string, now = new Date()): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})/.exec(at);
+  if (!m) return at;
+  const t = new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]);
+  const mins = Math.floor((now.getTime() - t.getTime()) / 60000);
+  if (mins < 1) return "剛剛";
+  if (mins < 60) return `${mins} 分鐘前`;
+  if (mins < 24 * 60) return `${Math.floor(mins / 60)} 小時前`;
+  const day = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const days = Math.round((day(now) - day(t)) / 86400000);
+  if (days <= 1) return "昨天";
+  if (days < 30) return `${days} 天前`;
+  return t.getFullYear() === now.getFullYear() ? `${t.getMonth() + 1}/${t.getDate()}` : `${t.getFullYear()}/${t.getMonth() + 1}/${t.getDate()}`;
+}

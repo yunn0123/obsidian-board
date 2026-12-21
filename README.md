@@ -17,6 +17,7 @@ docs/format.md          便條紙格式規格（plugin 也照這份）
 src/core/card.ts        解析／寫回 frontmatter（保留未知欄位、註解、內文）
 src/core/graph.ts       依賴圖：Kahn 拓撲排序、循環偵測、缺少的依賴
 src/core/avatar.ts      頭像的名字首字與顏色
+src/core/comments.ts    留言（內文的「## 留言」區塊）解析與新增
 src/core/rules.ts       id 編號（含內建類型前綴）、名稱/日期檢查、截止日狀態
 src/core/board.ts       便條板資料夾讀寫（Node fs，給 MCP 用；原子寫入、建立／編輯／完成）
 src/core/*.test.ts      單元測試（node:test）
@@ -132,6 +133,7 @@ npm run install-plugin -- --vault "/絕對路徑/MyVault"
 | 警告列 | 循環依賴（`a → b → c → a`）、依賴不存在、id 重複、frontmatter 壞掉 |
 | 只看指派給我 | 只顯示 assignee = 我的名字 的卡 |
 | 自動更新 | 便條板資料夾內任何檔案變動（自己改、MCP 從外部寫入、Relay 同步進來）都會重新整理畫面 |
+| 留言 | 卡片顯示最新一則（作者頭像＋截斷內容＋「2 小時前」），沒有留言就不顯示。彈出視窗列出全部留言（舊→新，最新的在最下面、貼著輸入框），底部輸入框 Enter 送出，作者是設定裡的「我的名字」。用 `vault.process` 只在留言區塊最後加一行，對方同時改檔不會被蓋掉；正在打字時對方的修改同步進來，草稿也會保留。格式見 docs/format.md |
 | 線上 | 工具列右邊顯示線上的人的頭像（右下小綠點） |
 | 誰在看哪張 | 寫 `_presence/<我的名字>.md`（開檔或開便條紙視窗時 + 每 30 秒），讀別人的；2 分鐘沒更新視為離線。格式見 docs/format.md |
 
@@ -151,6 +153,8 @@ npm run install-plugin -- --vault "/絕對路徑/MyVault"
 | hover 依賴：有未完成 | ![](docs/screenshots/deps-popover-waiting-light-crop.png) | ![](docs/screenshots/deps-popover-waiting-dark-crop.png) |
 | hover 依賴：全部完成 | ![](docs/screenshots/deps-popover-done-light-crop.png) | ![](docs/screenshots/deps-popover-done-dark-crop.png) |
 | 可以先做：hover 依賴 | ![](docs/screenshots/ready-deps-popover-light.png) | ![](docs/screenshots/ready-deps-popover-dark.png) |
+| 卡片：最新一則留言 | ![](docs/screenshots/card-last-comment-light.png) | ![](docs/screenshots/card-last-comment-dark.png) |
+| 彈出視窗：留言 | ![](docs/screenshots/card-comments-light.png) | ![](docs/screenshots/card-comments-dark.png) |
 | 設定（頭像） | ![](docs/screenshots/settings-light.png) | ![](docs/screenshots/settings-dark.png) |
 
 ## MCP tools
@@ -159,10 +163,11 @@ npm run install-plugin -- --vault "/絕對路徑/MyVault"
 |---|---|
 | `list_types` | 列出類型（資料夾）與各狀態張數 |
 | `list_cards` | 列出便條紙摘要，可依 `type` / `status` / `assignee` 過濾；附帶格式問題 |
-| `get_card` | 讀一張的完整欄位與內文 |
+| `get_card` | 讀一張的完整欄位與內文；有留言時附 `comments`（舊→新） |
 | `create_card` | 新增；自動編 id（新中文類型請給 `id_prefix`），檢查依賴存在與循環 |
 | `edit_card` | 部分更新；`null` 清空欄位；`body` 取代內文；改 `type` 會搬檔；檢查依賴 |
 | `finish_card` | `status=done`、填 `done_at`，可附 `repo` / `pr` / `commit`；回傳因此解鎖的卡 |
+| `add_comment` | 加一則留言（`id`、`author`、`text`）：在內文最後的 `## 留言` 區塊加一行，不動其它內容 |
 | `next_cards` | `ready`（可開始，已排序）、`blocked`（被誰擋住）、`order`（完整順序與層級）、`cycles`、`missing_dependencies` |
 
 可以這樣跟 AI 說：「看一下便條板接下來我（A）能做什麼」、「開一張程式開發的卡：登入 API，依賴 design-001，due 12/31，負責人 A」、「dev-001 做完了，PR 是 #12」。

@@ -1,6 +1,7 @@
 // 用 Obsidian Vault API 讀寫便條板（不直接碰檔案系統，Relay 才看得到變更）。
 import { App, normalizePath, TFile, TFolder } from "obsidian";
 import { applyPatch, Card, CardPatch, newCardDocument, nowIso, parseCard, serialize, Status, STATUSES } from "../core/card";
+import { appendCommentToFile, commentTime } from "../core/comments";
 import { plan, Plan, validateDependencies } from "../core/graph";
 import { BoardError, BUILTIN_PREFIXES, ID_RE, isHidden, nextId, validateDue, validateTypeName } from "../core/rules";
 
@@ -108,6 +109,11 @@ export class BoardStore {
       applyPatch(parsed.doc, patch);
       return serialize(parsed.doc, body ? body.next : parsed.body);
     });
+  }
+
+  /** 加一則留言：vault.process 讀到的是最新內容，只在留言區塊最後加一行，不會蓋掉別人同時的修改。 */
+  async addComment(file: TFile, author: string, text: string): Promise<void> {
+    await this.app.vault.process(file, (raw) => appendCommentToFile(raw, { author, at: commentTime(), text }));
   }
 
   /** 改狀態；改成 done 時填 done_at，離開 done 時清空。 */

@@ -5,6 +5,7 @@ import { randomBytes } from "node:crypto";
 import {
   applyPatch, Card, CardPatch, GithubRef, newCardDocument, nowIso, parseCard, serialize, Status, STATUSES,
 } from "./card.js";
+import { appendCommentToFile, commentTime } from "./comments.js";
 import { plan, Plan, validateDependencies } from "./graph.js";
 import { BoardError, ID_RE, isHidden, nextId, validateDue, validateTypeName } from "./rules.js";
 
@@ -211,6 +212,18 @@ export class Board {
       patch.github = { ...(current.github ?? {}), ...github };
     }
     return this.writePatch(current, patch);
+  }
+
+  /** 在便條紙內文的「## 留言」區塊最後加一則（重新讀檔後再加，不動其它內容）。 */
+  async addComment(id: string, author: string, text: string, at = commentTime()): Promise<LoadedCard> {
+    const { cards } = await this.load();
+    const current = cards.find((c) => c.id === id);
+    if (!current) throw new BoardError(`找不到便條紙 ${id}`);
+    if (!author?.trim()) throw new BoardError("author 不可空白");
+    if (!text?.trim()) throw new BoardError("留言不可空白");
+    const abs = path.join(this.dir, current.file);
+    await atomicWrite(abs, appendCommentToFile(await fs.readFile(abs, "utf8"), { author: author.trim(), at, text }));
+    return this.get(id);
   }
 
   private async writePatch(current: LoadedCard, patch: CardPatch, body?: string, newType?: string): Promise<LoadedCard> {

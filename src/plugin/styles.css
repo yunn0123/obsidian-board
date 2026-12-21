@@ -708,3 +708,46 @@ button.ob-cm-dep:hover { background: var(--background-modifier-hover); border-co
   border-top: 1px solid var(--background-modifier-border);
   color: var(--text-error);
 }
+
+/* ---------- 留言 ---------- */
+/* 卡片上的最新一則：一行，頭像 + 截斷內容 + 相對時間 */
+.ob-last-comment {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: var(--font-ui-smaller);
+  color: var(--text-muted);
+}
+.ob-lc-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ob-lc-time { flex: none; color: var(--text-faint); font-variant-numeric: tabular-nums; }
+.ob-card.ob-status-done .ob-last-comment { opacity: 0.6; }
+
+/* 彈出視窗：留言列表 + 輸入列 */
+.ob-cm-comments-label { display: flex; align-items: center; gap: var(--size-4-2); }
+.ob-cm-comments {
+  display: flex;
+  flex-direction: column;
+  gap: var(--size-4-3);
+  max-height: 30vh;
+  overflow-y: auto;
+  user-select: text;
+}
+.ob-cm-comments > .ob-empty { padding: 0; }
+.ob-comment { display: flex; align-items: flex-start; gap: var(--size-4-2); }
+.ob-comment-main { flex: 1; min-width: 0; }
+.ob-comment-head { display: flex; align-items: baseline; gap: var(--size-4-2); font-size: var(--font-ui-smaller); }
+.ob-comment-author { font-weight: var(--font-semibold); color: var(--text-normal); }
+.ob-comment-time { color: var(--text-faint); }
+.ob-comment-text { margin-top: 2px; font-size: var(--font-ui-small); color: var(--text-normal); overflow-wrap: anywhere; }
+
+.ob-comment-form {
+  display: flex;
+  align-items: center;
+  gap: var(--size-4-2);
+  margin-top: var(--size-4-3);
+}
+.ob-comment-form .ob-comment-input { flex: 1; min-width: 0; height: 32px; }
+.ob-comment-form button { height: 32px; }
+/* 一行截斷的留言不可把欄撐寬 */
+.ob-col, .ob-col-list, .ob-card { min-width: 0; }
