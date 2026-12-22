@@ -1,4 +1,4 @@
-import { ItemView, Keymap, setIcon, setTooltip, WorkspaceLeaf } from "obsidian";
+import { ItemView, Keymap, Notice, setIcon, setTooltip, WorkspaceLeaf } from "obsidian";
 import { Status, STATUSES } from "../core/card";
 import { latestComment, parseComments, relativeTime } from "../core/comments";
 import { formatCycle } from "../core/graph";
@@ -8,6 +8,8 @@ import type BoardPlugin from "./main";
 import { Lightbox, renderThumb } from "./images";
 import { describe } from "./notify";
 import { PresenceEntry } from "./presence";
+import { renderGantt } from "./gantt";
+import { errMsg, hideDepsPopover, moveCard, personMenu, pickDate, savePatch, typeMenu, wireDepsAnchor } from "./inline";
 import { BoardCard, Snapshot } from "./store";
 
 export const VIEW_TYPE = "obsidian-board-view";
@@ -21,7 +23,8 @@ export function typeColor(type: string, types: string[]): string {
   return PALETTE[(i < 0 ? 0 : i) % PALETTE.length];
 }
 
-type Mode = "columns" | "ready";
+export type Mode = "columns" | "ready" | "gantt";
+const MODES: Mode[] = ["columns", "ready", "gantt"];
 
 /** 類型標籤：小色點 + 名稱（顏色由外層的 ob-color-* 決定）。 */
 export function typeTag(parent: HTMLElement, type: string, color?: string): HTMLElement {
@@ -36,44 +39,6 @@ export function statusPill(parent: HTMLElement, s: Status): HTMLElement {
   return parent.createSpan({ cls: `ob-pill ob-s-${s}`, text: STATUS_LABEL[s] });
 }
 
-// ---------- 依賴 popover：hover 依賴 icon 時列出每張依賴（唯讀 checkbox + id + 標題） ----------
-let depsPopover: HTMLElement | null = null;
-
-function hideDepsPopover() {
-  depsPopover?.remove();
-  depsPopover = null;
-}
-
-function showDepsPopover(anchor: HTMLElement, c: BoardCard, snap: Snapshot, inCycle: boolean) {
-  hideDepsPopover();
-  const doc = anchor.ownerDocument;
-  const pop = doc.body.createDiv("ob-deps-popover");
-  depsPopover = pop;
-  const done = c.depends_on.filter((d) => snap.byId.get(d)?.status === "done").length;
-  const head = pop.createDiv("ob-dp-head");
-  head.createSpan({ text: "依賴" });
-  head.createSpan({ cls: "ob-dp-count", text: `${done}/${c.depends_on.length} 完成` });
-  for (const id of c.depends_on) {
-    const d = snap.byId.get(id);
-    const row = pop.createDiv({ cls: ["ob-dp-row", d?.status === "done" ? "is-done" : "", d ? "" : "is-missing"].filter(Boolean) });
-    const box = row.createSpan({ cls: "ob-dp-check", attr: { role: "checkbox", "aria-checked": String(d?.status === "done"), "aria-readonly": "true" } });
-    if (d?.status === "done") setIcon(box, "check");
-    else if (!d) setIcon(box, "x");
-    row.createSpan({ cls: "ob-id", text: id });
-    row.createSpan({ cls: "ob-dp-title", text: d ? d.title : "不存在" });
-  }
-  if (inCycle) pop.createDiv({ cls: "ob-dp-note", text: "循環依賴：這張和它的依賴互相等待" });
-
-  // 放在 icon 下方，靠左對齊；超出視窗就翻到上方 / 往左移
-  const r = anchor.getBoundingClientRect();
-  const win = doc.defaultView ?? window;
-  const pr = pop.getBoundingClientRect();
-  const left = Math.max(8, Math.min(r.left - 6, win.innerWidth - pr.width - 8));
-  const below = r.bottom + 6;
-  const top = below + pr.height > win.innerHeight - 8 ? r.top - pr.height - 6 : below;
-  pop.setCssProps({ left: `${left}px`, top: `${top}px` });
-}
-
 /** ISO（含時區）→ 本地 `YYYY-MM-DD HH:mm`，給 relativeTime 用。 */
 function isoToLocal(iso: string): string {
   const d = new Date(iso);
@@ -82,7 +47,7 @@ function isoToLocal(iso: string): string {
 }
 
 /** 2026-12-28 → 12/28；不是今年才顯示年份。 */
-function shortDate(d: string): string {
+export function shortDate(d: string): string {
   const [y, m, day] = d.split("-");
   const md = `${Number(m)}/${Number(day)}`;
   return y === todayLocal().slice(0, 4) ? md : `${y}/${md}`;
@@ -98,6 +63,8 @@ function section(parent: HTMLElement, icon: string, label: string, n: number) {
 export class BoardView extends ItemView {
   private snap: Snapshot | null = null;
   private others: PresenceEntry[] = [];
+  /** 視圖切換前的選項（重畫後 thumb 從這裡滑到新選項） */
+  private thumbFrom: number | null = null;
 
   constructor(leaf: WorkspaceLeaf, private plugin: BoardPlugin) {
     super(leaf);
@@ -138,11 +105,40 @@ export class BoardView extends ItemView {
     return this.plugin.settings.mode;
   }
 
+  /** 焦點在便條板上的文字輸入框（快速新增、就地改標題）：外部變更先不重畫，離開輸入框再畫。 */
+  private pendingRender = false;
+  private isTyping(): boolean {
+    const a = this.contentEl.ownerDocument.activeElement as HTMLElement | null;
+    if (a?.closest(".ob-quick-add")) return false; // 快速新增框重畫後會自己還原草稿與焦點
+    return !!a && this.contentEl.contains(a) && (a.tagName === "TEXTAREA" || (a.tagName === "INPUT" && (a as HTMLInputElement).type === "text"));
+  }
+
+  /** 切換視圖時內容的滑入方向（往右邊的選項 → 從右滑入） */
+  private slide: "left" | "right" | null = null;
+
   private render() {
-    hideDepsPopover();
+    if (this.isTyping()) {
+      if (!this.pendingRender) {
+        this.pendingRender = true;
+        this.contentEl.addEventListener(
+          "focusout",
+          () =>
+            window.setTimeout(() => {
+              this.pendingRender = false;
+              this.render(); // 仍在輸入（換到另一個框）會再延後
+            }, 0),
+          { once: true },
+        );
+      }
+      return;
+    }
+    hideDepsPopover(true);
     const panelOpen = !!this.panel;
     const el = this.contentEl;
-    const scroll = el.querySelector(".ob-body")?.scrollLeft ?? 0;
+    const prevBody = el.querySelector<HTMLElement>(".ob-body");
+    const scroll = prevBody?.scrollLeft ?? 0;
+    const scrollTop = prevBody?.scrollTop ?? 0;
+    const ganttScroll = el.querySelector<HTMLElement>(".ob-gantt-scroll")?.scrollLeft ?? null;
     el.empty();
     const snap = this.snap;
     if (!snap) return;
@@ -152,18 +148,40 @@ export class BoardView extends ItemView {
 
     const body = el.createDiv({ cls: `ob-body ob-mode-${this.mode}` });
     if (this.mode === "columns") this.renderColumns(body, snap);
-    else this.renderReadyList(body, snap);
-    body.scrollLeft = scroll;
+    else if (this.mode === "ready") this.renderReadyList(body, snap);
+    else
+      renderGantt(body, snap, {
+        plugin: this.plugin,
+        visible: (c) => this.visible(c),
+        open: (c) => this.plugin.openCard(c.file),
+        scrollLeft: this.slide ? null : ganttScroll,
+      });
+    if (this.slide) {
+      body.addClass(`ob-slide-from-${this.slide}`);
+      this.slide = null;
+    } else {
+      body.scrollLeft = scroll;
+      body.scrollTop = scrollTop;
+    }
     if (panelOpen) this.openNotifications();
   }
 
   private renderToolbar(bar: HTMLElement) {
+    // 視圖切換：選中的底色是一塊會滑動的 thumb（位置用 CSS 變數，切換時 transition）
     const seg = bar.createDiv("ob-seg");
+    const thumb = seg.createDiv("ob-seg-thumb");
+    const btns: HTMLButtonElement[] = [];
     const modeBtn = (mode: Mode, label: string, icon: string) => {
       const b = seg.createEl("button", { cls: this.mode === mode ? "is-active" : "" });
+      btns.push(b);
       setIcon(b.createSpan("ob-btn-icon"), icon);
       b.createSpan({ text: label });
       b.onclick = async () => {
+        if (this.mode === mode) return;
+        const from = MODES.indexOf(this.mode), to = MODES.indexOf(mode);
+        btns.forEach((x) => x.removeClass("is-active"));
+        b.addClass("is-active");
+        this.slide = to > from ? "right" : "left";
         this.plugin.settings.mode = mode;
         await this.plugin.saveSettings();
         this.render();
@@ -171,6 +189,23 @@ export class BoardView extends ItemView {
     };
     modeBtn("columns", "依類型分欄", "columns-3");
     modeBtn("ready", "可以先做", "list-ordered");
+    modeBtn("gantt", "甘特圖", "gantt-chart");
+    const placeThumb = (to: HTMLElement, from?: HTMLElement) => {
+      const set = (x: HTMLElement) => thumb.setCssProps({ "--ob-thumb-x": `${x.offsetLeft}px`, "--ob-thumb-w": `${x.offsetWidth}px` });
+      if (from) {
+        // 從上一個位置開始（重畫後的新 thumb）再滑到新位置
+        thumb.addClass("no-anim");
+        set(from);
+        void thumb.offsetWidth;
+        thumb.removeClass("no-anim");
+      }
+      set(to);
+    };
+    const active = btns[MODES.indexOf(this.mode)];
+    const lastFrom = this.thumbFrom;
+    this.thumbFrom = null;
+    window.requestAnimationFrame(() => placeThumb(active, lastFrom !== null ? btns[lastFrom] : undefined));
+    seg.addEventListener("click", () => (this.thumbFrom = MODES.indexOf(this.mode)), { capture: true });
 
     const mine = bar.createEl("label", { cls: this.plugin.settings.onlyMine ? "ob-mine is-active" : "ob-mine" });
     const cb = mine.createEl("input", { type: "checkbox" });
@@ -351,11 +386,114 @@ export class BoardView extends ItemView {
       head.createSpan("ob-dot");
       head.createSpan({ cls: "ob-col-title", text: type });
       head.createSpan({ cls: "ob-col-count", text: `${pending.length}` });
+      const addBtn = head.createEl("button", { cls: "clickable-icon ob-col-add", attr: { "aria-label": `在「${type}」新增便條紙` } });
+      setIcon(addBtn, "plus");
       const list = col.createDiv("ob-col-list");
+      addBtn.onclick = () => this.quickAdd(list, type);
+      if (this.quickAddType === type) this.quickAdd(list, type);
       for (const c of pending) this.renderCard(list, c, snap, color);
-      if (!pending.length) list.createDiv({ cls: "ob-empty-col", text: "沒有待辦" });
+      if (!pending.length && this.quickAddType !== type) list.createDiv({ cls: "ob-empty-col", text: "沒有待辦" });
+      this.dropTarget(col, type);
       if (done.length) this.renderDone(col, done, snap, () => color);
     }
+  }
+
+  // ---------- 快速新增：欄頂直接輸入名稱 ----------
+
+  /** 正在快速新增的類型（重畫後保留輸入框） */
+  private quickAddType: string | null = null;
+  private quickAddDraft = "";
+
+  private quickAdd(list: HTMLElement, type: string) {
+    list.querySelector(".ob-quick-add")?.remove();
+    list.querySelector(".ob-empty-col")?.remove();
+    this.quickAddType = type;
+    const box = createDiv("ob-quick-add");
+    list.prepend(box);
+    const input = box.createEl("textarea", { attr: { rows: "2", placeholder: "輸入名稱，Enter 新增" } });
+    input.value = this.quickAddDraft;
+    const hint = box.createDiv("ob-quick-add-foot");
+    hint.createSpan({ cls: "ob-quick-add-hint", text: `新增到「${type}」` });
+    const ok = hint.createEl("button", { cls: "mod-cta", text: "新增" });
+    const cancel = hint.createEl("button", { text: "取消" });
+    const close = () => {
+      this.quickAddType = null;
+      this.quickAddDraft = "";
+      box.remove();
+      this.render();
+    };
+    let busy = false;
+    const submit = async () => {
+      const title = input.value.replace(/\s+/g, " ").trim();
+      if (!title || busy) return;
+      busy = true;
+      try {
+        const snap = await this.plugin.store.load();
+        const me = this.plugin.settings.myName.trim() || null;
+        const file = await this.plugin.store.create({ title, type, assignee: null, requester: me, due: null, depends_on: [] }, snap);
+        new Notice(`已新增 ${file.basename}`);
+        // 保持輸入框開著，可以連續新增
+        this.quickAddDraft = "";
+        input.value = "";
+        input.focus();
+      } catch (e) {
+        new Notice(`新增失敗：${errMsg(e)}`);
+      } finally {
+        busy = false;
+      }
+    };
+    input.oninput = () => (this.quickAddDraft = input.value);
+    input.onkeydown = (e) => {
+      if (e.key === "Enter" && !e.isComposing && !e.shiftKey) {
+        e.preventDefault();
+        void submit();
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        close();
+      }
+    };
+    ok.onmousedown = (e) => e.preventDefault();
+    ok.onclick = () => void submit();
+    cancel.onclick = close;
+    input.onblur = () =>
+      window.setTimeout(() => {
+        if (input.isConnected && !input.value.trim() && this.quickAddType === type && !box.contains(box.ownerDocument.activeElement)) close();
+      }, 150);
+    window.setTimeout(() => input.focus(), 0);
+  }
+
+  // ---------- 拖曳換類型 ----------
+
+  private dragging: BoardCard | null = null;
+
+  private dropTarget(col: HTMLElement, type: string) {
+    let depth = 0;
+    col.addEventListener("dragenter", (e) => {
+      if (!this.dragging) return;
+      e.preventDefault();
+      depth++;
+      if (this.dragging.folder !== type) col.addClass("is-drop-target");
+    });
+    col.addEventListener("dragover", (e) => {
+      if (!this.dragging) return;
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = this.dragging.folder === type ? "none" : "move";
+    });
+    col.addEventListener("dragleave", () => {
+      if (--depth <= 0) {
+        depth = 0;
+        col.removeClass("is-drop-target");
+      }
+    });
+    col.addEventListener("drop", (e) => {
+      const card = this.dragging;
+      depth = 0;
+      col.removeClass("is-drop-target");
+      if (!card || card.folder === type) return;
+      e.preventDefault();
+      this.dragging = null;
+      void moveCard(this.plugin, card, type);
+    });
   }
 
   private renderReadyList(body: HTMLElement, snap: Snapshot) {
@@ -405,9 +543,10 @@ export class BoardView extends ItemView {
         me && c.assignee === me ? "is-mine" : "",
       ].filter(Boolean),
     });
-    // 點一下：在便條板上開 modal；Cmd/Ctrl+點擊或中鍵：照舊在新分頁開原始筆記
+    // 卡片上的每個資訊點了都是就地編輯；只有點空白處才開彈出視窗（Cmd/Ctrl+點擊或中鍵：在新分頁開原始筆記）
+    const INTERACTIVE = ".ob-status-btns, .ob-editable, .ob-drag-handle, .ob-deps, .ob-card-thumb, input, textarea, button";
     card.onclick = (evt) => {
-      if ((evt.target as HTMLElement).closest(".ob-status-btns")) return;
+      if ((evt.target as HTMLElement).closest(INTERACTIVE)) return;
       if (Keymap.isModEvent(evt)) void this.app.workspace.getLeaf("tab").openFile(c.file);
       else this.plugin.openCard(c.file);
     };
@@ -415,6 +554,29 @@ export class BoardView extends ItemView {
       if (evt.button !== 1 || (evt.target as HTMLElement).closest(".ob-status-btns")) return;
       void this.app.workspace.getLeaf("tab").openFile(c.file);
     };
+
+    // 拖曳把手：只有從把手開始拖才會拖動整張卡（卡片其它地方要能選字、點擊編輯）
+    if (this.mode === "columns") {
+      const handle = card.createDiv({ cls: "ob-drag-handle", attr: { "aria-label": "拖到其它類型（id 會依新類型重新編號）" } });
+      setIcon(handle, "grip-vertical");
+      handle.addEventListener("mousedown", () => (card.draggable = true));
+      handle.addEventListener("mouseup", () => (card.draggable = false));
+      card.addEventListener("dragstart", (e) => {
+        this.dragging = c;
+        hideDepsPopover();
+        card.addClass("is-dragging");
+        this.contentEl.addClass("is-dragging-card");
+        e.dataTransfer?.setData("text/plain", c.id);
+        if (e.dataTransfer) e.dataTransfer.effectAllowed = "move";
+      });
+      card.addEventListener("dragend", () => {
+        card.draggable = false;
+        card.removeClass("is-dragging");
+        this.contentEl.removeClass("is-dragging-card");
+        this.contentEl.querySelectorAll(".is-drop-target").forEach((x) => x.removeClass("is-drop-target"));
+        window.setTimeout(() => (this.dragging = null), 0);
+      });
+    }
 
     // 第一張圖的縮圖（可在設定關掉）；點了開 lightbox
     const images = extractImages(c.body);
@@ -428,7 +590,12 @@ export class BoardView extends ItemView {
     const main = card.createDiv("ob-card-main");
     const top = main.createDiv("ob-card-top");
     top.createSpan({ cls: "ob-id", text: c.id });
-    if (opts.wide) typeTag(top, c.folder);
+    if (opts.wide) {
+      const t = typeTag(top, c.folder);
+      t.addClass("ob-editable");
+      setTooltip(t, "換類型（id 會依新類型重新編號）", { delay: 300 });
+      t.onclick = (evt) => typeMenu(evt, snap, c.folder, (type) => void moveCard(this.plugin, c, type));
+    }
     const watchers = this.others.filter((o) => o.card === c.id).map((o) => o.name);
     if (watchers.length) {
       const w = top.createSpan({ cls: "ob-watching" });
@@ -438,12 +605,17 @@ export class BoardView extends ItemView {
       for (const n of watchers) this.plugin.avatar(stack, n, { size: "xs", tooltip: "" });
     }
 
-    main.createDiv({ cls: "ob-title", text: c.title });
+    // 標題：點一下就地改名；沒有名稱時顯示提示，點了直接輸入
+    const unnamed = c.title === c.id || !c.title.trim();
+    const title = main.createDiv({ cls: ["ob-title", "ob-editable", unnamed ? "is-unnamed" : ""].filter(Boolean), text: unnamed ? "點這裡輸入名稱…" : c.title });
+    title.onclick = () => this.editTitle(title, c, unnamed);
 
-    // 最新一則留言：頭像 + 截斷內容 + 相對時間；沒有留言就不顯示
+    // 最新一則留言：頭像 + 截斷內容 + 相對時間；點了開彈出視窗並跳到留言輸入框
     const last = latestComment(parseComments(c.body));
     if (last) {
-      const lc = main.createDiv("ob-last-comment");
+      const lc = main.createDiv("ob-last-comment ob-editable");
+      setTooltip(lc, "看全部留言 / 回覆", { delay: 500 });
+      lc.onclick = () => this.plugin.openCard(c.file, { focusComment: true });
       this.plugin.avatar(lc, last.author, { size: "xs", tooltip: last.author });
       const lcText = stripImageEmbeds(last.text);
       if (extractImages(last.text).length) setIcon(lc.createSpan("ob-field-icon ob-lc-img"), "image");
@@ -452,20 +624,17 @@ export class BoardView extends ItemView {
       setTooltip(t, last.at, { delay: 300 });
     }
 
-    // 底列：左邊精簡的截止日/依賴，右邊負責人頭像；細節都在彈出視窗
+    // 底列：左邊截止日/依賴，右邊負責人頭像；全部點了就地編輯
     const foot = main.createDiv("ob-card-foot");
     const meta = foot.createDiv("ob-meta");
-    const field = (icon: string, text: string, tip: string, cls = "") => {
-      const s = meta.createSpan({ cls: `ob-field ${cls}` });
-      setTooltip(s, tip, { delay: 300 });
-      setIcon(s.createSpan("ob-field-icon"), icon);
-      s.createSpan({ text });
-      return s;
-    };
     if (c.due) {
       const st = c.status === "done" ? "ok" : dueState(c.due, todayLocal());
       const note = st === "overdue" ? "（已過期）" : st === "soon" ? "（快到期）" : "";
-      field("calendar", shortDate(c.due), `截止 ${c.due}${note}`, st && st !== "ok" ? `ob-due-${st}` : "");
+      const f = meta.createSpan({ cls: `ob-field ob-editable ${st && st !== "ok" ? `ob-due-${st}` : ""}` });
+      setTooltip(f, `截止 ${c.due}${note}・點一下修改`, { delay: 300 });
+      setIcon(f.createSpan("ob-field-icon"), "calendar");
+      f.createSpan({ text: shortDate(c.due) });
+      f.onclick = () => pickDate(f, c.due, (v) => void savePatch(this.plugin, c, { due: v }));
     }
     if (c.depends_on.length) {
       const unfinished = c.depends_on.filter((d) => snap.byId.get(d)?.status !== "done");
@@ -473,16 +642,32 @@ export class BoardView extends ItemView {
       const f = meta.createSpan({ cls: `ob-field ob-deps ${problem ? "ob-deps-problem" : unfinished.length ? "ob-deps-wait" : "ob-deps-ok"}` });
       setIcon(f.createSpan("ob-field-icon"), problem ? "alert-triangle" : unfinished.length ? "lock" : "paperclip");
       f.createSpan({ text: unfinished.length ? `${unfinished.length}/${c.depends_on.length}` : `${c.depends_on.length}` });
-      f.addEventListener("mouseenter", () => showDepsPopover(f, c, snap, blockedInfo?.in_cycle ?? false));
-      f.addEventListener("mouseleave", hideDepsPopover);
+      wireDepsAnchor(f, this.plugin, c, snap, blockedInfo?.in_cycle ?? false);
     } else if (blockedInfo?.in_cycle) {
-      field("alert-triangle", "循環", "循環依賴", "ob-deps-problem");
+      const f = meta.createSpan({ cls: "ob-field ob-deps ob-deps-problem" });
+      setIcon(f.createSpan("ob-field-icon"), "alert-triangle");
+      f.createSpan({ text: "循環" });
+      wireDepsAnchor(f, this.plugin, c, snap, true);
     }
-    this.plugin.avatar(foot, c.assignee, {
+    // 沒有的欄位：hover 卡片時才出現的「＋截止日」「＋依賴」
+    const adds = meta.createSpan("ob-card-adds");
+    if (!c.due) {
+      const a = adds.createEl("button", { cls: "ob-add-field ob-editable", attr: { "aria-label": "設定截止日" } });
+      setIcon(a.createSpan("ob-field-icon"), "calendar-plus");
+      a.onclick = () => pickDate(a, null, (v) => void savePatch(this.plugin, c, { due: v }));
+    }
+    if (!c.depends_on.length && !blockedInfo?.in_cycle) {
+      const a = adds.createEl("button", { cls: "ob-add-field ob-deps", attr: { "aria-label": "新增依賴" } });
+      setIcon(a.createSpan("ob-field-icon"), "link");
+      wireDepsAnchor(a, this.plugin, c, snap, false);
+    }
+    const av = foot.createEl("button", { cls: "ob-avatar-btn ob-editable", attr: { "aria-label": c.assignee ? `負責：${c.assignee}（點一下更換）` : "指派負責人" } });
+    this.plugin.avatar(av, c.assignee, {
       size: "s",
-      tooltip: c.assignee ? `負責：${c.assignee}` : "未指派",
+      tooltip: c.assignee ? `負責：${c.assignee}・點一下更換` : "未指派・點一下指派",
       cls: me && c.assignee === me ? "is-me" : "",
     });
+    av.onclick = (evt) => personMenu(evt, this.plugin, snap, c.assignee, (n) => void savePatch(this.plugin, c, { assignee: n }));
 
     const btns = card.createDiv("ob-status-btns");
     for (const s of STATUSES) {
@@ -493,5 +678,42 @@ export class BoardView extends ItemView {
         await this.plugin.store.setStatus(c, s);
       };
     }
+  }
+
+  /** 卡片標題就地編輯：換成輸入框，Enter / 離開存檔，Esc 取消。 */
+  private editTitle(el: HTMLElement, c: BoardCard, unnamed: boolean) {
+    const input = createEl("textarea", { cls: "ob-title-input", attr: { rows: "1", placeholder: "便條紙名稱…" } });
+    input.value = unnamed ? "" : c.title;
+    el.replaceWith(input);
+    const fit = () => {
+      input.setCssProps({ height: "auto" });
+      input.setCssProps({ height: `${input.scrollHeight}px` });
+    };
+    fit();
+    input.oninput = fit;
+    input.focus();
+    input.select();
+    let cancelled = false;
+    input.onkeydown = (e) => {
+      if (e.key === "Enter" && !e.isComposing) {
+        e.preventDefault();
+        input.blur();
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        cancelled = true;
+        input.blur();
+      }
+    };
+    input.onclick = (e) => e.stopPropagation();
+    input.onblur = () => {
+      const v = input.value.replace(/\s+/g, " ").trim();
+      if (!input.isConnected) return;
+      input.replaceWith(el);
+      if (!cancelled && v && v !== c.title) {
+        el.setText(v);
+        el.removeClass("is-unnamed");
+        void savePatch(this.plugin, c, { title: v });
+      }
+    };
   }
 }

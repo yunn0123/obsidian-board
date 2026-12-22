@@ -3,6 +3,7 @@ import { App, normalizePath, TFile, TFolder } from "obsidian";
 import { applyPatch, Card, CardPatch, newCardDocument, nowIso, parseCard, serialize, Status, STATUSES } from "../core/card";
 import { appendCommentToFile, commentTime } from "../core/comments";
 import { plan, Plan, validateDependencies } from "../core/graph";
+import { planMove, renameDeps, renameLinks } from "../core/move";
 import { BoardError, BUILTIN_PREFIXES, ID_RE, isHidden, nextId, validateDue, validateTypeName } from "../core/rules";
 
 export interface BoardCard extends Card {
@@ -30,6 +31,7 @@ export interface NewCardInput {
   id_prefix?: string;
   assignee: string | null;
   requester: string | null;
+  start?: string | null;
   due: string | null;
   depends_on: string[];
   body?: string;
@@ -159,6 +161,7 @@ export class BoardStore {
     const type = input.type.trim();
     validateTypeName(type);
     validateDue(input.due);
+    validateDue(input.start, "開始日");
     if (!input.title.trim()) throw new BoardError("標題不可空白");
     const all = snap.cards.map((c) => ({ id: c.id, folder: c.folder }));
     const prefix = input.id_prefix?.trim() || undefined;
@@ -178,11 +181,45 @@ export class BoardStore {
     const doc = newCardDocument({
       id, title: input.title.trim(), type, status: "todo",
       assignee: input.assignee || null, requester: input.requester || null,
-      due: input.due || null, depends_on: input.depends_on, created, done_at: null, github: null,
+      start: input.start || null, due: input.due || null, depends_on: input.depends_on, created, done_at: null, github: null,
     });
     const body = input.body ? (input.body.endsWith("\n") ? input.body : input.body + "\n") : "";
     const content = serialize(doc, body);
     this.onLocalWrite?.(path, content);
     return this.app.vault.create(path, content);
+  }
+
+  /**
+   * 搬到另一個類型並依目標類型重新編號（拖曳換欄、modal 改類型）。
+   * 先改自己（frontmatter id/type）並改名搬檔，再把其它便條紙 depends_on 與 [[連結]] 的舊 id 換成新 id。
+   * 每個檔案都用 vault.process 讀最新內容再改，不會蓋掉別人同時的修改。
+   */
+  async move(card: BoardCard, toType: string, snap: Snapshot): Promise<{ oldId: string; newId: string; file: TFile } | null> {
+    const p = planMove(snap.cards.map((c) => ({ id: c.id, folder: c.folder, depends_on: c.depends_on, body: c.body })), card.id, toType);
+    if (!p) return null;
+    const dir = normalizePath(`${this.root}/${p.toType}`);
+    const dest = normalizePath(`${dir}/${p.newId}.md`);
+    if (this.app.vault.getAbstractFileByPath(dest)) throw new BoardError(`檔案已存在：${dest}`);
+    if (!(this.app.vault.getAbstractFileByPath(dir) instanceof TFolder)) await this.app.vault.createFolder(dir);
+    const { oldId, newId } = p;
+    await this.process(card.file, (text) => {
+      const parsed = parseCard(text, { id: oldId, type: p.fromType });
+      const patch: CardPatch = { id: newId, type: p.toType };
+      if (parsed.card.depends_on.includes(oldId)) patch.depends_on = renameDeps(parsed.card.depends_on, oldId, newId);
+      applyPatch(parsed.doc, patch);
+      return serialize(parsed.doc, renameLinks(parsed.body, oldId, newId));
+    });
+    // vault.rename 不會自動改連結（fileManager.renameFile 會，但它的改法和我們的重疊）；連結由下面自己改
+    await this.app.vault.rename(card.file, dest);
+    for (const r of p.refs) {
+      const ref = snap.byId.get(r.id);
+      if (!ref) continue;
+      await this.process(ref.file, (text) => {
+        const parsed = parseCard(text, { id: ref.id, type: ref.folder });
+        if (parsed.card.depends_on.includes(oldId)) applyPatch(parsed.doc, { depends_on: renameDeps(parsed.card.depends_on, oldId, newId) });
+        return serialize(parsed.doc, renameLinks(parsed.body, oldId, newId));
+      });
+    }
+    return { oldId, newId, file: card.file };
   }
 }

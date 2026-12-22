@@ -79,3 +79,29 @@ test("load 回報重複 id 與壞掉的 frontmatter；listTypes 計數", async (
   assert.ok(problems.some((p) => /YAML/.test(p.message)));
   assert.deepEqual(await board.listTypes(), [{ type: "x", total: 3, todo: 2, doing: 0, done: 1 }]);
 });
+
+test("move：換類型重新編號、搬檔、引用一起更新，get 用新 id 查得到", async () => {
+  const a = await board.create({ title: "A", type: "dev", id_prefix: "dev" });
+  await board.create({ title: "D1", type: "design", id_prefix: "design" });
+  const b = await board.create({ title: "B", type: "dev", depends_on: [a.id], body: "接 [[dev-001]]" });
+  const c = await board.create({ title: "C", type: "design", depends_on: [a.id, b.id] });
+  const moved = await board.move(a.id, "design");
+  assert.equal(moved.old_id, "dev-001");
+  assert.equal(moved.id, "design-003");
+  assert.equal(moved.type, "design");
+  assert.equal(moved.file, "design/design-003.md");
+  assert.equal(moved.title, "A");
+  await assert.rejects(fs.access(path.join(dir, "dev/dev-001.md")));
+  await assert.rejects(board.get("dev-001"), /找不到/);
+  const b2 = await board.get(b.id);
+  assert.deepEqual(b2.depends_on, ["design-003"]);
+  assert.equal(b2.body, "接 [[design-003]]\n");
+  assert.deepEqual((await board.get(c.id)).depends_on, ["design-003", "dev-002"]);
+  const { problems } = await board.load();
+  assert.deepEqual(problems, []);
+  const p = await board.plan();
+  assert.deepEqual(p.missing, []);
+  // 搬到原類型：不動
+  const same = await board.move("design-003", "design");
+  assert.equal(same.id, "design-003");
+});

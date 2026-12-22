@@ -8,10 +8,13 @@ A shared sticky-note project board for Obsidian, built for two people working on
 
 ## Features
 
-- **Columns by type.** Each subfolder of the board folder is a card type and gets its own column and color. Cards within a column are sorted by dependency order, and finished cards collapse at the bottom.
+- **Columns by type.** Each subfolder of the board folder is a card type and gets its own column and color. Cards within a column are sorted by dependency order, and finished cards collapse at the bottom. Press **+** on a column to type a new card's name right there (Enter adds it and keeps the box open for the next one).
+- **Drag to another type.** Grab a card's handle (⋮⋮, shown on hover) and drop it on another column. The card is renumbered with the target type's prefix (e.g. `dev-002` → `design-006`) and every `depends_on` and `[[link]]` that pointed at the old id is updated too.
+- **Edit on the card.** Every piece of information on a card is editable where it is: click the title to rename, the due date to pick a new one, the avatar to reassign, the dependency icon to add/remove dependencies, the type tag (in the list view) to move it. Click an empty part of the card to open the popup.
+- **Gantt chart.** A third view draws each card from its start date (or creation date) to its due date, grouped by type, with dependency arrows (red when a dependency is due after the card starts) and a "today" line. Cards without dates are listed on the side with a one-click "set due date".
 - **"What can I start?" list.** One list of cards you can start now (sorted by dependency depth, due date and creation time), followed by waiting cards (greyed out, with a lock and the number of unfinished dependencies).
-- **Dependencies.** `depends_on` links between cards, with cycle detection, missing-card warnings and a hover popover listing each dependency and whether it is done.
-- **Card popup.** Click a card to see its title, type, status buttons, assignee, requester, due date, dependencies and rendered Markdown body. Edit everything in place (Cmd/Ctrl+Enter saves). Only changed fields are written, and the save is refused if someone else changed the body while you were editing.
+- **Dependencies.** `depends_on` links between cards, with cycle detection, missing-card warnings and a hover popover listing each dependency and whether it is done. You can move the pointer into the popover, click a dependency to open it, remove one with ×, or search to add one.
+- **Card popup.** Every field is editable as soon as the popup opens: title, type, status, assignee, requester, start and due dates, dependencies, and the body (click it to edit; it saves when you leave the box or press Cmd/Ctrl+Enter). Clicking a dependency jumps to that card, with a back button to return. A card without a name asks for one first. Only changed fields are written, and a body save is refused if someone else changed the body while you were editing.
 - **Status buttons.** Todo / In progress / Done. Marking a card done fills `done_at`; reopening it clears it.
 - **Comments.** Each card's comments are shown oldest first in the popup, and the latest one also appears on the card itself. New comments are appended to a `## 留言` section at the end of the note, so a teammate's concurrent edit is never overwritten.
 - **Images.** Paste, drag or attach images in comments and in the card body. Files are saved with Obsidian's attachment settings. Cards show a thumbnail of the first image, and images open in a lightbox (← / → to switch, Esc to close). Images that have not synced yet show a placeholder that is replaced automatically when the file arrives.
@@ -26,7 +29,10 @@ A shared sticky-note project board for Obsidian, built for two people working on
 | Columns by type | ![](docs/screenshots/board-light.png) | ![](docs/screenshots/board-dark.png) |
 | What can I start? | ![](docs/screenshots/ready-light.png) | ![](docs/screenshots/ready-dark.png) |
 | Card popup | ![](docs/screenshots/card-modal-light.png) | ![](docs/screenshots/card-modal-dark.png) |
-| Editing a card | ![](docs/screenshots/card-edit-light.png) | ![](docs/screenshots/card-edit-dark.png) |
+| Editing the body in the popup | ![](docs/screenshots/body-edit-light.png) | ![](docs/screenshots/body-edit-dark.png) |
+| Gantt chart | ![](docs/screenshots/gantt-light.png) | ![](docs/screenshots/gantt-dark.png) |
+| Drag to another type | ![](docs/screenshots/drag-drop-target-light.png) | ![](docs/screenshots/drag-drop-target-dark.png) |
+| Quick add in a column | ![](docs/screenshots/quick-add-light.png) | ![](docs/screenshots/quick-add-dark.png) |
 | New card | ![](docs/screenshots/create-modal-light.png) | ![](docs/screenshots/create-modal-dark.png) |
 | Dependency popover | ![](docs/screenshots/deps-popover-waiting-light-crop.png) | ![](docs/screenshots/deps-popover-waiting-dark-crop.png) |
 | Comments | ![](docs/screenshots/card-comments-light.png) | ![](docs/screenshots/card-comments-dark.png) |
@@ -144,7 +150,7 @@ Ways to point the server at the board (the first one found wins):
 | Board folder directly | `--board /path/MyVault/便條板` | `BOARD_DIR` |
 | Vault + folder name (default `便條板`) | `--vault /path/MyVault [--folder 便條板]` | `BOARD_VAULT` (+ `BOARD_FOLDER`) |
 
-Tools: `list_types`, `list_cards`, `get_card`, `create_card`, `edit_card`, `finish_card`, `add_comment`, `next_cards`. You can ask your agent things like "What can I (A) work on next on the board?" or "dev-001 is done, the PR is #12".
+Tools: `list_types`, `list_cards`, `get_card`, `create_card`, `edit_card`, `move_card`, `finish_card`, `add_comment`, `next_cards`. `move_card` moves a card to another type and renumbers it the same way dragging does. You can ask your agent things like "What can I (A) work on next on the board?" or "dev-001 is done, the PR is #12".
 
 ## Limitations
 
@@ -180,7 +186,7 @@ Project layout: `src/core/` is shared parsing, dependency graph and rules; `src/
 
 Sticky Board（便條板）是給兩人共用的 Obsidian 便條紙專案進度板。每張便條紙就是一個 Markdown 檔（YAML frontmatter），沒有 plugin 也能讀寫；另附一個 MCP server，讓 Claude Code / Codex 也能讀寫便條板。
 
-- **功能**：依類型分欄、依賴排序與循環偵測、「可以先做」清單、彈出視窗檢視／編輯、狀態按鈕、留言、圖片（貼上／拖曳／縮圖／lightbox）、通知（鈴鐺、Obsidian 通知、桌面通知、離線摘要）、誰在線上／在看哪張。
+- **功能**：依類型分欄（欄頂直接輸入名稱新增、拖曳把手換類型並自動重新編號 id）、依賴排序與循環偵測、「可以先做」清單、甘特圖、卡片上每個資訊點了就地編輯、彈出視窗打開即可編輯、狀態按鈕、留言、圖片（貼上／拖曳／縮圖／lightbox）、通知（鈴鐺、Obsidian 通知、桌面通知、離線摘要）、誰在線上／在看哪張。
 - **安裝**：上架後從「設定 → 第三方外掛 → 瀏覽」搜尋 Sticky Board；或手動把 `main.js`、`manifest.json`、`styles.css` 放進 `<vault>/.obsidian/plugins/obsidian-board/`。開發時可用 `npm run build && npm run install-plugin -- --vault "/絕對路徑/MyVault"`。
 - **設定**：便條板資料夾（要和 Relay 共享的資料夾一致）、我的名字（兩台要填不同名字）、卡片縮圖、通知種類、頭像。通知、已讀與頭像只存在各自電腦的 plugin 設定（data.json），不寫進便條紙。
 - **搭配 Relay**：plugin 不負責同步。用 [Relay](https://relay.md) 共享便條板資料夾，兩邊設定同一個資料夾即可；資料夾內有檔案變動畫面會自動更新。要讓對方看到圖片，附件要存在共享資料夾裡面，且 Relay 方案要支援附件同步。

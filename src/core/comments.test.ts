@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { appendComment, commentTime, latestComment, parseComments, relativeTime, stripComments } from "./comments.js";
+import { appendComment, commentTime, latestComment, parseComments, relativeTime, replaceHead, splitAtComments, stripComments } from "./comments.js";
 
 const BODY = `照 [[design-001]] 切版。
 
@@ -72,4 +72,13 @@ test("appendCommentToFile：frontmatter 原樣保留", async () => {
   const { appendCommentToFile } = await import("./comments.js");
   const raw = "---\nid: a-001   # 註解\ntitle: x\n---\n內文\n";
   assert.equal(appendCommentToFile(raw, { author: "A", at: "2026-12-21 14:30", text: "hi" }), "---\nid: a-001   # 註解\ntitle: x\n---\n內文\n\n## 留言\n\n- A · 2026-12-21 14:30 · hi\n");
+});
+
+test("splitAtComments / replaceHead：只改留言區塊之前的正文，留言原樣保留", () => {
+  const body = "正文\n第二行\n\n## 留言\n\n- A · 2026-12-21 10:00 · hi\n";
+  assert.deepEqual(splitAtComments(body), { head: "正文\n第二行", tail: "## 留言\n\n- A · 2026-12-21 10:00 · hi\n" });
+  assert.equal(replaceHead(body, "新正文\n\n"), "新正文\n\n## 留言\n\n- A · 2026-12-21 10:00 · hi\n");
+  assert.equal(replaceHead(body, ""), "## 留言\n\n- A · 2026-12-21 10:00 · hi\n");
+  assert.equal(replaceHead("舊\n", "新"), "新\n");
+  assert.equal(replaceHead("", ""), "");
 });

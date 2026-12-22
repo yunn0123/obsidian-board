@@ -12,7 +12,7 @@ import { BoardView, VIEW_TYPE } from "./view";
 export interface BoardSettings {
   boardFolder: string;
   myName: string;
-  mode: "columns" | "ready";
+  mode: "columns" | "ready" | "gantt";
   onlyMine: boolean;
   /** 名字 → 頭像圖片（vault 內路徑）。只存在 plugin 設定，不寫進便條紙。 */
   avatars: Record<string, string>;
@@ -138,8 +138,8 @@ export default class BoardPlugin extends Plugin {
     await this.app.workspace.revealLeaf(leaf);
   }
 
-  openCard(file: TFile) {
-    new CardModal(this.app, this, file).open();
+  openCard(file: TFile, opts?: { focusComment?: boolean }) {
+    new CardModal(this.app, this, file, opts).open();
   }
 
   /** 在便條板工具列打開通知清單。 */

@@ -24,8 +24,8 @@ export function validateTypeName(type: string): void {
   }
 }
 
-export function validateDue(due: string | null | undefined): void {
-  if (due && !DATE_RE.test(due)) throw new BoardError(`due 必須是 YYYY-MM-DD，收到「${due}」`);
+export function validateDue(due: string | null | undefined, field = "due"): void {
+  if (due && !DATE_RE.test(due)) throw new BoardError(`${field} 必須是 YYYY-MM-DD，收到「${due}」`);
 }
 
 export function slugify(s: string): string {

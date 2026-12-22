@@ -46,6 +46,7 @@ github: {repo: owner/app, pr: 12, commit: abc1234}
 | `status` | 是 | `todo` / `doing` / `done`。不合法的值視為 `todo` 並回報警告。 |
 | `assignee` | 否 | 負責人。 |
 | `requester` | 否 | 提出人。 |
+| `start` | 否 | 開始日，`YYYY-MM-DD`，甘特圖用。沒填時甘特圖以 `created` 的日期為起點。 |
 | `due` | 否 | 截止日，`YYYY-MM-DD`。空白代表沒有截止日。 |
 | `depends_on` | 否 | 依賴的便條紙 id 清單。也接受 Obsidian 連結寫法 `"[[design-003]]"`，讀取時會轉成 `design-003`。 |
 | `created` | 是 | 建立時間，ISO 8601，含時區（例：`2026-12-16T12:40:05+08:00`）。 |
@@ -127,3 +128,12 @@ at: 2026-12-16T22:16:25+08:00
 - 開啟的檔案改變時立即更新，另外每 30 秒心跳一次；`at` 超過 2 分鐘視為離線。
 - 用 `_presence/` 而不是 `.presence/`：Obsidian 的 vault 不索引 `.` 開頭的資料夾，而 Relay 是透過 Obsidian 的 vault 同步，推論 `.` 開頭的資料夾不會被同步（未能實測確認，所以依規格改用 `_presence/`）。用 `.md` 而不是 `.json`，因為 Markdown 一定會被 Relay 同步，其它副檔名要看 Relay 的檔案類型設定。
 - `_` 開頭，所以不會被當成類型或便條紙。
+
+## 換類型與重新編號
+
+在便條板上把便條紙拖到另一欄（或在彈出視窗改類型、MCP 的 `move_card`）時：
+
+- 新 id ＝ 目標類型的前綴 + 下一個流水號，規則和新增便條紙相同（內建前綴 → 該類型既有最常用前綴 → 英文類型名 → `card`）。算流水號時不算自己。
+- 檔案改名為 `<新 id>.md` 並搬到目標類型資料夾；frontmatter 的 `id`、`type` 一起改。
+- 其它便條紙 `depends_on` 中的舊 id、內文裡的 `[[舊 id]]`／`[[舊 id|別名]]`／`[[舊 id#標題]]` 連結都會換成新 id。純文字提到的 id 不改。
+- MCP 的 `edit_card` 改 `type` 仍是「搬資料夾但保留 id」（相容舊行為）。

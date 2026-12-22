@@ -133,6 +133,7 @@ export function createServer(boardDir: string): McpServer {
         status: status.optional().describe("預設 todo"),
         assignee: nullableStr.optional().describe("負責人"),
         requester: nullableStr.optional().describe("提出人"),
+        start: date.optional().describe("開始日 YYYY-MM-DD（甘特圖用，選填）"),
         due: date.optional().describe("截止日 YYYY-MM-DD"),
         depends_on: z.array(z.string()).optional().describe("依賴的便條紙 id"),
         github: github.optional(),
@@ -147,7 +148,7 @@ export function createServer(boardDir: string): McpServer {
     {
       description:
         "部分更新便條紙：只改有給的欄位；給 null 可清空 assignee/requester/due/github。" +
-        "body 會整段取代內文。改 type 會把檔案搬到新類型資料夾。" +
+        "body 會整段取代內文。改 type 會把檔案搬到新類型資料夾但保留 id；要依新類型重新編號請用 move_card。" +
         "status 改成 done 會自動填 done_at，改離 done 會清掉 done_at。depends_on 會檢查存在與循環。",
       inputSchema: {
         id: z.string(),
@@ -156,6 +157,7 @@ export function createServer(boardDir: string): McpServer {
         status: status.optional(),
         assignee: nullableStr.optional(),
         requester: nullableStr.optional(),
+        start: date.optional(),
         due: date.optional(),
         depends_on: z.array(z.string()).optional().describe("整個取代依賴清單"),
         github: github.nullable().optional(),
@@ -163,6 +165,25 @@ export function createServer(boardDir: string): McpServer {
       },
     },
     wrap(async ({ id, ...rest }: any) => full(await board.edit(id, rest))),
+  );
+
+  server.registerTool(
+    "move_card",
+    {
+      description:
+        "把便條紙搬到另一個類型並依目標類型重新編號（和 Obsidian 便條板拖曳換欄相同）：" +
+        "新 id = 目標類型的前綴 + 下一個流水號，檔案改名搬到新資料夾；其它便條紙 depends_on 與內文 [[連結]] 中的舊 id 會一起改成新 id。" +
+        "回傳搬完的便條紙與 old_id。",
+      inputSchema: {
+        id: z.string(),
+        type: z.string().describe("目標類型（資料夾名），可為新類型"),
+        id_prefix: z.string().optional().describe("目標是新的中文類型時可指定前綴（小寫英數與 -）"),
+      },
+    },
+    wrap(async (a: { id: string; type: string; id_prefix?: string }) => {
+      const moved = await board.move(a.id, a.type, a.id_prefix);
+      return { old_id: moved.old_id, card: full(moved) };
+    }),
   );
 
   server.registerTool(

@@ -7,6 +7,7 @@ import {
 } from "./card.js";
 import { appendCommentToFile, commentTime } from "./comments.js";
 import { plan, Plan, validateDependencies } from "./graph.js";
+import { planMove, renameDeps, renameLinks } from "./move.js";
 import { BoardError, ID_RE, isHidden, nextId, validateDue, validateTypeName } from "./rules.js";
 
 export { BoardError, ID_RE, slugify, validateTypeName } from "./rules.js";
@@ -48,6 +49,7 @@ export interface CreateInput {
   status?: Status;
   assignee?: string | null;
   requester?: string | null;
+  start?: string | null;
   due?: string | null;
   depends_on?: string[];
   github?: GithubRef | null;
@@ -60,6 +62,7 @@ export interface EditInput {
   status?: Status;
   assignee?: string | null;
   requester?: string | null;
+  start?: string | null;
   due?: string | null;
   depends_on?: string[];
   github?: GithubRef | null;
@@ -135,6 +138,7 @@ export class Board {
     const type = input.type.trim();
     validateTypeName(type);
     validateDue(input.due);
+    validateDue(input.start, "start");
     if (!input.title?.trim()) throw new BoardError("title 不可空白");
     const status = input.status ?? "todo";
     if (!STATUSES.includes(status)) throw new BoardError(`status 必須是 ${STATUSES.join("/")}`);
@@ -151,6 +155,7 @@ export class Board {
       id, title: input.title.trim(), type, status,
       assignee: input.assignee ?? null,
       requester: input.requester ?? null,
+      start: input.start ?? null,
       due: input.due ?? null,
       depends_on,
       created,
@@ -175,6 +180,7 @@ export class Board {
     const current = cards.find((c) => c.id === id);
     if (!current) throw new BoardError(`找不到便條紙 ${id}`);
     validateDue(input.due);
+    validateDue(input.start, "start");
     if (input.status !== undefined && !STATUSES.includes(input.status)) {
       throw new BoardError(`status 必須是 ${STATUSES.join("/")}`);
     }
@@ -192,6 +198,7 @@ export class Board {
     if (newType !== undefined) patch.type = newType;
     if (input.assignee !== undefined) patch.assignee = input.assignee;
     if (input.requester !== undefined) patch.requester = input.requester;
+    if (input.start !== undefined) patch.start = input.start;
     if (input.due !== undefined) patch.due = input.due;
     if (input.depends_on !== undefined) patch.depends_on = input.depends_on;
     if (input.github !== undefined) patch.github = input.github;
@@ -224,6 +231,45 @@ export class Board {
     const abs = path.join(this.dir, current.file);
     await atomicWrite(abs, appendCommentToFile(await fs.readFile(abs, "utf8"), { author: author.trim(), at, text }));
     return this.get(id);
+  }
+
+  /**
+   * 搬到另一個類型並依目標類型重新編號：檔案改名為 <新 id>.md 放進目標資料夾，
+   * 其它便條紙 depends_on 與內文 [[連結]] 裡的舊 id 一併改成新 id。
+   * 搬到原本的類型時不做事。回傳搬完的便條紙與舊 id。
+   */
+  async move(id: string, toType: string, prefix?: string): Promise<LoadedCard & { old_id: string }> {
+    const { cards } = await this.load();
+    const current = cards.find((c) => c.id === id);
+    if (!current) throw new BoardError(`找不到便條紙 ${id}`);
+    const p = planMove(cards.map((c) => ({ ...c, folder: c.file.split("/")[0] })), id, toType, prefix);
+    if (!p) return { ...current, old_id: id };
+    const destRel = `${p.toType}/${p.newId}.md`;
+    const dest = path.join(this.dir, destRel);
+    try {
+      await fs.access(dest);
+      throw new BoardError(`目的檔案已存在：${destRel}`);
+    } catch (e: any) {
+      if (e instanceof BoardError) throw e;
+    }
+    // 先寫新檔、刪舊檔，再改引用（任何時候都至少有一份完整的便條紙）
+    const abs = path.join(this.dir, current.file);
+    const parsed = parseCard(await fs.readFile(abs, "utf8"), { id, type: p.fromType });
+    applyPatch(parsed.doc, {
+      id: p.newId, type: p.toType,
+      ...(p.self.depends_on ? { depends_on: p.self.depends_on } : {}),
+    });
+    await atomicWrite(dest, serialize(parsed.doc, p.self.body ?? parsed.body));
+    await fs.rm(abs);
+    for (const r of p.refs) {
+      const ref = cards.find((c) => c.id === r.id)!;
+      const refAbs = path.join(this.dir, ref.file);
+      const rp = parseCard(await fs.readFile(refAbs, "utf8"), { id: ref.id, type: ref.file.split("/")[0] });
+      // 以剛讀到的內容為準重算，避免蓋掉別人剛寫的
+      if (rp.card.depends_on.includes(id)) applyPatch(rp.doc, { depends_on: renameDeps(rp.card.depends_on, id, p.newId) });
+      await atomicWrite(refAbs, serialize(rp.doc, renameLinks(rp.body, id, p.newId)));
+    }
+    return { ...(await this.get(p.newId)), old_id: id };
   }
 
   private async writePatch(current: LoadedCard, patch: CardPatch, body?: string, newType?: string): Promise<LoadedCard> {

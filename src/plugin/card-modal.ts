@@ -1,55 +1,50 @@
-// 在便條板上直接看 / 編輯一張便條紙的 modal。
+// 在便條板上直接看 / 編輯一張便條紙的 modal：打開就能直接改每個欄位，改完自動存。
 // 寫檔一律走 store.update（vault.process），只寫有改的欄位，內文被別人改過就拒絕，避免和 Relay 同步互蓋。
-import { App, Component, EventRef, Keymap, MarkdownRenderer, Modal, Notice, setIcon, Setting, setTooltip, TFile } from "obsidian";
-import { CardPatch, nowIso, parseCard, Status, STATUSES } from "../core/card";
-import { parseComments, relativeTime, stripComments } from "../core/comments";
-import { validateDependencies } from "../core/graph";
+import { App, Component, EventRef, Keymap, MarkdownRenderer, Modal, Notice, setIcon, setTooltip, TFile } from "obsidian";
+import { parseCard, STATUSES } from "../core/card";
+import { parseComments, relativeTime, replaceHead, splitAtComments, stripComments } from "../core/comments";
+import { addDep, CardHistory, removeDep } from "../core/deps";
 import { extractImages, isImagePath, stripImageEmbeds } from "../core/images";
 import { acceptImages, Lightbox, pickImages, renderMissing, renderThumb, resolveImage } from "./images";
-import { BoardError, dueState, todayLocal, validateDue } from "../core/rules";
+import { depAdder, errMsg, moveCard, personMenu, saveDeps, savePatch, typeMenu } from "./inline";
+import { dueState, todayLocal } from "../core/rules";
 import type BoardPlugin from "./main";
-import { personSetting, renderDepPicker } from "./modal";
 import { BoardCard, Snapshot } from "./store";
 import { STATUS_LABEL, statusPill, typeColor, typeTag } from "./view";
-
-interface Draft {
-  title: string;
-  status: Status;
-  assignee: string;
-  requester: string;
-  due: string;
-  deps: Set<string>;
-  body: string;
-}
 
 export class CardModal extends Modal {
   private snap: Snapshot | null = null;
   private card: BoardCard | null = null;
-  /** 開始編輯時的內容；null 表示目前是檢視模式。 */
-  private base: (Draft & { rawBody: string }) | null = null;
-  private draft: Draft | null = null;
+  /** 點依賴會跳到那張；可以返回 */
+  private history: CardHistory<TFile>;
+  /** 內文正在編輯：開始編輯時的內文（存檔時比對，被別人改過就拒絕）與目前草稿 */
+  private bodyEdit: { base: string; value: string } | null = null;
+  /** 有輸入框正在輸入時，外部變更先不重畫，等離開輸入框再重畫 */
+  private pendingReload = false;
   private staleEl: HTMLElement | null = null;
-  private confirmingClose = false;
-  private saving = false;
   private renderComp = new Component();
   private refs: EventRef[] = [];
   /** 留言輸入框的草稿：對方同步進來導致重畫時保留 */
   private commentDraft = "";
   private sendingComment = false;
   private focusComment = false;
+  /** 第一次打開沒有名稱的便條紙：標題輸入框自動聚焦 */
+  private askedName = false;
   /** 自己正在存圖片：vault 的 create 事件不要重畫（否則輸入框被換掉，插入的連結會掉） */
   private savingImages = 0;
 
-  constructor(app: App, private plugin: BoardPlugin, private file: TFile) {
+  constructor(app: App, private plugin: BoardPlugin, private file: TFile, opts: { focusComment?: boolean } = {}) {
     super(app);
+    this.history = new CardHistory(file);
+    this.focusComment = !!opts.focusComment;
   }
 
   async onOpen() {
     this.modalEl.addClass("ob-modal", "ob-card-modal");
     this.renderComp.load();
-    // 編輯中 Cmd/Ctrl+Enter 存檔
+    // 編輯內文中 Cmd/Ctrl+Enter 存檔
     this.scope.register(["Mod"], "Enter", () => {
-      if (this.draft) void this.save();
+      if (this.bodyEdit) void this.saveBody();
       return false;
     });
     const v = this.app.vault;
@@ -63,56 +58,90 @@ export class CardModal extends Modal {
           this.forceClose();
         }
       }),
-      // 圖片同步進來／被刪：檢視模式重畫（佔位換成圖片）
+      // 圖片同步進來／被刪：重畫（佔位換成圖片）
       v.on("create", (f) => {
-        if (!this.draft && !this.savingImages && isImagePath(f.path)) void this.reload();
+        if (!this.savingImages && isImagePath(f.path)) void this.softReload();
       }),
       v.on("delete", (f) => {
-        if (f !== this.file && !this.draft && isImagePath(f.path)) void this.reload();
+        if (f !== this.file && isImagePath(f.path)) void this.softReload();
       }),
       v.on("rename", (f) => {
-        if (f === this.file && this.plugin.store.isCardPath(f.path)) void this.reload();
+        if (f === this.file && this.plugin.store.isCardPath(f.path)) void this.softReload();
       }),
+    );
+    // 離開輸入框時補上延後的重畫
+    this.modalEl.addEventListener("focusout", () =>
+      window.setTimeout(() => {
+        if (this.pendingReload && !this.isTyping()) void this.reload();
+      }, 0),
     );
     await this.reload();
   }
 
-  /** 切到另一張便條紙（點依賴時）。 */
+  /** 焦點在 modal 內的文字輸入框（留言框除外，它自己會保留草稿） */
+  private isTyping(): boolean {
+    const a = this.modalEl.ownerDocument.activeElement as HTMLElement | null;
+    if (!a || !this.modalEl.contains(a) || a.classList.contains("ob-comment-input")) return false;
+    if (a.closest(".ob-dep-adder")) return false; // 新增依賴的搜尋框：重畫後會自己拿回焦點
+    return a.tagName === "TEXTAREA" || (a.tagName === "INPUT" && (a as HTMLInputElement).type === "text");
+  }
+
+  private async softReload() {
+    if (this.isTyping() || this.bodyEdit) {
+      this.pendingReload = true;
+      return;
+    }
+    await this.reload();
+  }
+
+  /** 切到另一張便條紙（點依賴時），記在瀏覽紀錄裡。 */
   private async show(file: TFile) {
+    if (!(await this.commitPending())) return;
+    this.history.go(file);
     this.file = file;
-    this.base = this.draft = null;
+    this.commentDraft = "";
+    this.askedName = false;
+    await this.reload();
+  }
+
+  private async back() {
+    if (!(await this.commitPending())) return;
+    const prev = this.history.back();
+    if (!prev) return;
+    this.file = prev;
     this.commentDraft = "";
     await this.reload();
   }
 
   private async reload() {
+    this.pendingReload = false;
     this.snap = await this.plugin.store.load();
     this.card = this.snap.cards.find((c) => c.file === this.file) ?? null;
     this.plugin.setViewingCard(this.card?.id ?? null);
     this.render();
   }
 
-  /** 檔案在別處被改了（自己的存檔、對方經 Relay、MCP）。檢視模式直接更新；編輯中只提示。 */
+  /** 檔案在別處被改了（自己的存檔、對方經 Relay、MCP）。沒在輸入就直接更新；輸入中延後，內文被改則提示。 */
   private async onExternalChange() {
-    if (!this.draft) return this.reload();
-    if (this.saving || !this.base) return;
-    const now = this.draftFrom(await this.app.vault.read(this.file));
-    const b = this.base;
-    const same =
-      now.rawBody === b.rawBody && now.title === b.title && now.status === b.status && now.assignee === b.assignee &&
-      now.requester === b.requester && now.due === b.due && sameSet(now.deps, b.deps);
-    if (!same) this.staleEl?.show();
+    if (this.bodyEdit) {
+      const { card } = parseCard(await this.app.vault.read(this.file), { id: this.file.basename, type: this.file.parent?.name ?? "" });
+      if (card.body !== this.bodyEdit.base) this.staleEl?.show();
+      this.pendingReload = true;
+      return;
+    }
+    await this.softReload();
   }
 
   private render() {
     const el = this.contentEl;
     // 正在打留言時被同步重畫：保留焦點
-    if (el.ownerDocument.activeElement?.classList.contains("ob-comment-input")) this.focusComment = true;
+    const active = el.ownerDocument.activeElement;
+    if (active?.classList.contains("ob-comment-input")) this.focusComment = true;
+    const refocusAdder = !!active?.closest(".ob-dep-adder") && this.modalEl.contains(active);
     this.renderComp.unload();
     this.renderComp = new Component();
     this.renderComp.load();
     el.empty();
-    el.removeClass("ob-form");
     this.staleEl = null;
     const c = this.card;
     if (!c || !this.snap) {
@@ -122,18 +151,79 @@ export class CardModal extends Modal {
     }
     this.modalEl.className = this.modalEl.className.replace(/\bob-color-\w+/g, "").trim();
     this.modalEl.addClass(`ob-color-${typeColor(c.folder, this.snap.types)}`);
-    if (this.draft) this.renderEdit(el, c, this.snap, this.draft);
-    else this.renderView(el, c, this.snap);
+    this.renderView(el, c, this.snap);
+    if (refocusAdder) el.querySelector<HTMLInputElement>(".ob-dep-adder input")?.focus();
   }
 
-  // ---------- 檢視 ----------
+  // ---------- 直接可編輯的檢視 ----------
+
+  private renderTitle(c: BoardCard) {
+    this.titleEl.empty();
+    this.titleEl.addClass("ob-cm-title");
+    const unnamed = c.title === c.id || !c.title.trim();
+    const input = this.titleEl.createEl("textarea", {
+      cls: ["ob-cm-title-input", unnamed ? "is-unnamed" : ""].filter(Boolean),
+      attr: { rows: "1", placeholder: "為這張便條紙命名…", "aria-label": "標題", spellcheck: "false" },
+    });
+    input.value = unnamed ? "" : c.title;
+    const fit = () => {
+      input.setCssProps({ height: "auto" });
+      input.setCssProps({ height: `${input.scrollHeight}px` });
+    };
+    window.setTimeout(fit, 0);
+    input.oninput = fit;
+    let cancelled = false;
+    input.onkeydown = (e) => {
+      if (e.key === "Enter" && !e.isComposing) {
+        e.preventDefault();
+        input.blur();
+      } else if (e.key === "Escape") {
+        cancelled = true;
+        input.value = unnamed ? "" : c.title;
+        input.blur();
+      }
+    };
+    input.onblur = () => {
+      const v = input.value.replace(/\s+/g, " ").trim();
+      if (cancelled || !v || v === c.title) {
+        cancelled = false;
+        if (!v) input.value = unnamed ? "" : c.title;
+        return;
+      }
+      void savePatch(this.plugin, c, { title: v });
+    };
+    if (unnamed && !this.askedName) {
+      // 第一次打開還沒有名稱的便條紙：直接把游標放進標題，先取名
+      this.askedName = true;
+      window.setTimeout(() => input.focus(), 50);
+    }
+    return input;
+  }
 
   private renderView(el: HTMLElement, c: BoardCard, snap: Snapshot) {
-    this.setTitle(c.title);
+    const titleInput = this.renderTitle(c);
+    if (c.title === c.id || !c.title.trim()) {
+      const ask = el.createDiv("ob-cm-ask-name");
+      setIcon(ask.createSpan("ob-field-icon"), "pencil");
+      ask.createSpan({ text: "這張便條紙還沒有名稱，先在上面輸入名稱（Enter 儲存）" });
+      ask.onclick = () => titleInput.focus();
+    }
+    this.staleEl = el.createDiv({ cls: "ob-cm-stale", text: "內文剛在別處被更新了。你的修改存檔時會被拒絕，請先複製你的修改。" });
+    this.staleEl.hide();
 
     const top = el.createDiv("ob-cm-top");
+    const prev = this.history.previous;
+    if (prev) {
+      const b = top.createEl("button", { cls: "ob-cm-back", attr: { "aria-label": "返回上一張" } });
+      setIcon(b.createSpan("ob-btn-icon"), "arrow-left");
+      b.createSpan({ text: snap.cards.find((x) => x.file === prev)?.id ?? "返回" });
+      b.onclick = () => void this.back();
+    }
     top.createSpan({ cls: "ob-id", text: c.id });
-    typeTag(top, c.folder);
+    const tt = top.createEl("button", { cls: "ob-cm-type ob-editable", attr: { "aria-label": "換類型（會依新類型重新編號）" } });
+    typeTag(tt, c.folder, typeColor(c.folder, snap.types));
+    setIcon(tt.createSpan("ob-field-icon ob-caret"), "chevron-down");
+    tt.onclick = (evt) => typeMenu(evt, snap, c.folder, (t) => void moveCard(this.plugin, c, t));
     const btns = top.createDiv("ob-status-btns ob-cm-status");
     for (const s of STATUSES) {
       const b = btns.createEl("button", { text: STATUS_LABEL[s], cls: c.status === s ? `is-active ob-s-${s}` : `ob-s-${s}` });
@@ -150,50 +240,64 @@ export class CardModal extends Modal {
       k.createSpan({ text: label });
       return r.createDiv("ob-cm-val");
     };
-    const row = (icon: string, label: string, value: string, cls = "") => {
+    const person = (icon: string, label: string, field: "assignee" | "requester") => {
       const v = prop(icon, label);
-      if (value === "—") v.addClass("is-empty");
-      v.createSpan({ cls, text: value });
+      const name = c[field];
+      const b = v.createEl("button", { cls: "ob-cm-edit ob-person" });
+      this.plugin.avatar(b, name, { size: "s", tooltip: "" });
+      b.createSpan({ cls: name ? "" : "ob-placeholder", text: name ?? "未指定" });
+      b.onclick = (evt) => personMenu(evt, this.plugin, snap, name, (n) => void savePatch(this.plugin, c, { [field]: n }));
     };
-    const person = (icon: string, label: string, name: string | null) => {
+    const date = (icon: string, label: string, field: "start" | "due") => {
       const v = prop(icon, label);
-      if (!name) {
-        v.addClass("is-empty");
-        v.setText("—");
-        return;
+      const value = c[field];
+      // required：空白時 :invalid，用淡色顯示「年/月/日」
+      const input = v.createEl("input", { type: "date", cls: "ob-cm-date", attr: { required: "" } });
+      input.value = value ?? "";
+      if (field === "due" && value) {
+        const st = c.status === "done" ? "ok" : dueState(value, todayLocal());
+        if (st === "overdue" || st === "soon") {
+          input.addClass(`ob-due-${st}`);
+          v.createSpan({ cls: `ob-due-note ob-due-${st}`, text: st === "overdue" ? "已過期" : "快到期" });
+        }
       }
-      v.addClass("ob-person");
-      this.plugin.avatar(v, name, { size: "s", tooltip: "" });
-      v.createSpan({ text: name });
+      input.onchange = () => {
+        const next = input.value || null;
+        if (next === value) return;
+        if (field === "start" && next && c.due && next > c.due) new Notice("開始日在截止日之後");
+        void savePatch(this.plugin, c, { [field]: next });
+      };
     };
-    person("user", "負責人", c.assignee);
-    person("message-square", "提出人", c.requester);
-    if (c.due) {
-      const st = c.status === "done" ? "ok" : dueState(c.due, todayLocal());
-      const label = st === "overdue" ? "（已過期）" : st === "soon" ? "（快到期）" : "";
-      row("calendar", "截止日", `${c.due}${label}`, st && st !== "ok" ? `ob-due-${st}` : "");
-    } else row("calendar", "截止日", "—");
-    if (c.done_at) row("check", "完成於", c.done_at.replace("T", " ").slice(0, 16));
+    person("user", "負責人", "assignee");
+    person("message-square", "提出人", "requester");
+    date("calendar-plus", "開始日", "start");
+    date("calendar", "截止日", "due");
+    if (c.done_at) {
+      const v = prop("check", "完成於");
+      v.createSpan({ cls: "ob-cm-static", text: c.done_at.replace("T", " ").slice(0, 16) });
+    }
 
     const deps = prop("git-merge", "依賴");
     deps.addClass("ob-cm-deps");
-    if (!c.depends_on.length) {
-      deps.addClass("is-empty");
-      deps.setText("—");
-    }
     for (const id of c.depends_on) {
       const d = snap.byId.get(id);
-      const chip = deps.createEl(d ? "button" : "span", {
+      const chip = deps.createDiv({
         cls: ["ob-cm-dep", d ? `ob-color-${typeColor(d.folder, snap.types)}` : "is-missing", d?.status === "done" ? "is-done" : ""].filter(Boolean),
       });
-      chip.createSpan("ob-dot");
-      chip.createSpan({ cls: "ob-id", text: id });
-      chip.createSpan({ cls: "ob-cm-dep-title", text: d ? d.title : "不存在" });
+      // 點晶片本體：跳到那張（可按左上「返回」回來）；只有按 × 才會移除依賴
+      const open = chip.createEl(d ? "button" : "span", { cls: "ob-cm-dep-open", attr: d ? { "aria-label": `開啟 ${id}` } : {} });
+      open.createSpan("ob-dot");
+      open.createSpan({ cls: "ob-id", text: id });
+      open.createSpan({ cls: "ob-cm-dep-title", text: d ? d.title : "不存在" });
       if (d) {
-        statusPill(chip, d.status);
-        chip.onclick = () => void this.show(d.file);
+        statusPill(open, d.status);
+        open.onclick = () => void this.show(d.file);
       }
+      const rm = chip.createEl("button", { cls: "ob-cm-dep-remove", attr: { "aria-label": `移除依賴 ${id}` } });
+      setIcon(rm, "x");
+      rm.onclick = () => void saveDeps(this.plugin, c, snap, removeDep(c.depends_on, id));
     }
+    depAdder(deps, snap, c, (id) => void saveDeps(this.plugin, c, snap, addDep(c.depends_on, id)), c.depends_on.length ? "新增依賴…" : "搜尋 id / 標題來新增依賴…");
 
     const blocked = snap.plan.blocked.find((b) => b.id === c.id);
     if (blocked) {
@@ -206,39 +310,108 @@ export class CardModal extends Modal {
       w.createSpan({ text: parts.join("　") });
     }
 
-    el.createDiv({ cls: "ob-cm-label", text: "內文" });
-    const body = el.createDiv("ob-cm-body markdown-rendered");
+    this.renderBody(el, c);
+    this.renderComments(el, c);
+
+    const foot = el.createDiv("ob-cm-foot ob-cm-foot-row");
+    foot.createSpan({ cls: "ob-cm-hint", text: "所有欄位都可直接修改，改完自動儲存" });
+    const src = foot.createEl("button");
+    setIcon(src.createSpan("ob-btn-icon"), "file-text");
+    src.createSpan({ text: "開啟原始筆記" });
+    src.onclick = () => this.openSource();
+  }
+
+  /** 內文：平常顯示渲染後的 Markdown，點一下變成編輯框；離開編輯框或 Cmd/Ctrl+Enter 自動儲存，Esc 取消。 */
+  private renderBody(el: HTMLElement, c: BoardCard) {
+    const label = el.createDiv({ cls: "ob-cm-label ob-cm-body-label" });
+    label.createSpan({ text: "內文" });
     const mainBody = stripComments(c.body);
+    if (this.bodyEdit) {
+      const attach = label.createEl("button", { cls: "ob-attach-text" });
+      setIcon(attach.createSpan("ob-btn-icon"), "image-plus");
+      attach.createSpan({ text: "附加圖片" });
+      const ta = el.createEl("textarea", { cls: "ob-cm-textarea", attr: { placeholder: "Markdown；可以直接貼上或拖曳圖片" } });
+      ta.value = this.bodyEdit.value;
+      ta.oninput = () => this.bodyEdit && (this.bodyEdit.value = ta.value);
+      const { insertFiles } = acceptImages(this.app, ta, () => this.file.path, (v) => this.bodyEdit && (this.bodyEdit.value = v), "\n", (b) => (this.savingImages += b ? 1 : -1));
+      attach.onmousedown = (e) => e.preventDefault(); // 不要讓編輯框失焦存檔
+      attach.onclick = async () => insertFiles(await pickImages(attach.doc));
+      ta.onkeydown = (e) => {
+        if (e.key === "Escape") {
+          e.preventDefault();
+          e.stopPropagation();
+          this.bodyEdit = null;
+          void this.reload();
+        }
+      };
+      ta.onblur = () =>
+        window.setTimeout(() => {
+          // 附加圖片的檔案選擇器開著時也會失焦：只在焦點真的離開 modal 內文時存
+          if (this.bodyEdit && ta.ownerDocument.activeElement !== ta && !this.savingImages) void this.saveBody();
+        }, 150);
+      const hint = el.createDiv({ cls: "ob-cm-body-hint", text: "離開編輯框自動儲存 · Cmd/Ctrl+Enter 儲存 · Esc 取消" });
+      hint.setAttr("aria-hidden", "true");
+      window.setTimeout(() => {
+        ta.focus();
+        ta.setSelectionRange(ta.value.length, ta.value.length);
+      }, 0);
+      return;
+    }
+    const body = el.createDiv({ cls: "ob-cm-body markdown-rendered ob-editable-body", attr: { title: "點一下編輯內文" } });
     if (mainBody.trim()) {
       void MarkdownRenderer.render(this.app, mainBody, body, this.file.path, this.renderComp);
+      this.wireBodyImages(body, mainBody);
+    } else body.createDiv({ cls: "ob-empty", text: "點這裡寫內文…" });
+    body.addEventListener("click", (evt) => {
+      const t = evt.target as HTMLElement;
       // 內文裡的 [[連結]]：開在新分頁並關掉 modal
-      body.addEventListener("click", (evt) => {
-        const a = (evt.target as HTMLElement).closest("a.internal-link");
-        if (!a) return;
+      const a = t.closest("a.internal-link");
+      if (a) {
         evt.preventDefault();
         const href = a.getAttribute("data-href") ?? a.getAttribute("href") ?? "";
         this.close();
         void this.app.workspace.openLinkText(href, this.file.path, Keymap.isModEvent(evt) || "tab");
-      });
-      this.wireBodyImages(body, mainBody);
-    } else body.createDiv({ cls: "ob-empty", text: "（沒有內文）" });
+        return;
+      }
+      if (t.closest("a, img, .ob-body-missing, input, button")) return;
+      void this.startBodyEdit();
+    });
+  }
 
-    this.renderComments(el, c);
+  private async startBodyEdit() {
+    // 以磁碟上的最新內容為基準（cachedRead 可能稍舊）
+    const { card } = parseCard(await this.app.vault.read(this.file), { id: this.file.basename, type: this.file.parent?.name ?? "" });
+    this.bodyEdit = { base: card.body, value: splitAtComments(card.body).head };
+    this.render();
+  }
 
-    const foot = new Setting(el).setClass("ob-cm-foot");
-    foot.addButton((b) =>
-      b
-        .setIcon("file-text")
-        .setButtonText("開啟原始筆記")
-        .onClick(() => this.openSource()),
-    );
-    foot.addButton((b) =>
-      b
-        .setIcon("pencil")
-        .setButtonText("編輯")
-        .setCta()
-        .onClick(() => this.startEdit()),
-    );
+  /** 存內文：只換掉留言區塊之前的正文（留言照舊保留）。 */
+  private async saveBody(): Promise<boolean> {
+    const e = this.bodyEdit;
+    if (!e) return true;
+    if (e.value.replace(/\s+$/, "") === splitAtComments(e.base).head) {
+      this.bodyEdit = null;
+      await this.reload();
+      return true;
+    }
+    const next = replaceHead(e.base, e.value);
+    try {
+      await this.plugin.store.update(this.file, {}, { base: e.base, next });
+      this.bodyEdit = null;
+      await this.reload();
+      return true;
+    } catch (err) {
+      new Notice(`內文儲存失敗：${errMsg(err)}`);
+      this.staleEl?.show();
+      return false;
+    }
+  }
+
+  /** 切換卡片或關閉前：先存正在編輯的內文 */
+  private async commitPending(): Promise<boolean> {
+    const a = this.modalEl.ownerDocument.activeElement as HTMLElement | null;
+    if (a && this.modalEl.contains(a) && a.tagName !== "TEXTAREA") a.blur();
+    return this.saveBody();
   }
 
   // ---------- 圖片 ----------
@@ -392,167 +565,18 @@ export class CardModal extends Modal {
     void this.app.workspace.getLeaf("tab").openFile(file);
   }
 
-  // ---------- 編輯 ----------
-
-  private async startEdit() {
-    const c = this.card;
-    if (!c) return;
-    // 以磁碟上的最新內容為基準（cachedRead 可能稍舊）
-    const base = this.draftFrom(await this.app.vault.read(this.file));
-    this.snap = await this.plugin.store.load();
-    this.base = base;
-    this.draft = { ...base, deps: new Set(base.deps) };
-    this.render();
-  }
-
-  private draftFrom(text: string): Draft & { rawBody: string } {
-    const { card } = parseCard(text, { id: this.file.basename, type: this.file.parent?.name ?? "" });
-    return {
-      title: card.title,
-      status: card.status,
-      assignee: card.assignee ?? "",
-      requester: card.requester ?? "",
-      due: card.due ?? "",
-      deps: new Set(card.depends_on),
-      body: card.body,
-      rawBody: card.body,
-    };
-  }
-
-  private renderEdit(el: HTMLElement, c: BoardCard, snap: Snapshot, d: Draft) {
-    this.setTitle(`編輯 ${c.id}`);
-    el.addClass("ob-form");
-    this.staleEl = el.createDiv({ cls: "ob-cm-stale", text: "這張便條紙剛在別處被更新了。存檔時只會寫入你改過的欄位；若內文也被改過會拒絕存檔。" });
-    this.staleEl.hide();
-
-    new Setting(el).setName("標題").addText((t) => {
-      t.setValue(d.title).onChange((v) => (d.title = v));
-      t.inputEl.addClass("ob-wide-input");
-    });
-    new Setting(el).setName("類型").setDesc("要換類型請在檔案總管把檔案移到別的資料夾").addText((t) => t.setValue(c.folder).setDisabled(true));
-    new Setting(el).setName("狀態").addDropdown((dd) => {
-      for (const s of STATUSES) dd.addOption(s, STATUS_LABEL[s]);
-      dd.setValue(d.status).onChange((v) => (d.status = v as Status));
-    });
-    personSetting(el, this.plugin, "負責人", d.assignee, (v) => (d.assignee = v));
-    personSetting(el, this.plugin, "提出人", d.requester, (v) => (d.requester = v));
-    new Setting(el).setName("截止日").addText((t) => {
-      t.inputEl.type = "date";
-      t.setValue(d.due).onChange((v) => (d.due = v));
-    });
-    renderDepPicker(el, [...snap.byId.values()], d.deps, c.id);
-
-    const label = el.createDiv({ cls: "ob-cm-label ob-cm-body-label" });
-    label.createSpan({ text: "內文（Markdown）" });
-    const attach = label.createEl("button", { cls: "ob-attach-text" });
-    setIcon(attach.createSpan("ob-btn-icon"), "image-plus");
-    attach.createSpan({ text: "附加圖片" });
-    const ta = el.createEl("textarea", { cls: "ob-cm-textarea", attr: { placeholder: "可以直接貼上或拖曳圖片" } });
-    ta.value = d.body;
-    ta.oninput = () => (d.body = ta.value);
-    const { insertFiles } = acceptImages(this.app, ta, () => this.file.path, (v) => (d.body = v), "\n");
-    attach.onclick = async () => insertFiles(await pickImages(attach.doc));
-    window.setTimeout(() => ta.focus(), 0);
-
-    const err = el.createDiv("ob-modal-error");
-    const foot = new Setting(el).setClass("ob-cm-foot");
-    foot.addButton((b) => b.setButtonText("取消").onClick(() => this.cancelEdit()));
-    foot.addButton((b) =>
-      b
-        .setButtonText("儲存")
-        .setTooltip("Cmd/Ctrl + Enter")
-        .setCta()
-        .onClick(() => void this.save(err)),
-    );
-  }
-
-  private isDirty(): boolean {
-    const d = this.draft, b = this.base;
-    if (!d || !b) return false;
-    return (
-      d.title !== b.title || d.status !== b.status || d.assignee !== b.assignee || d.requester !== b.requester ||
-      d.due !== b.due || d.body !== b.body || !sameSet(d.deps, b.deps)
-    );
-  }
-
-  private cancelEdit() {
-    this.base = this.draft = null;
-    void this.reload();
-  }
-
-  private async save(errEl?: HTMLElement) {
-    const d = this.draft, b = this.base, c = this.card, snap = this.snap;
-    if (!d || !b || !c || !snap) return;
-    const err = errEl ?? this.contentEl.querySelector<HTMLElement>(".ob-modal-error");
-    err?.setText("");
-    try {
-      const patch: CardPatch = {};
-      const nul = (s: string) => s.trim() || null;
-      if (d.title !== b.title) {
-        if (!d.title.trim()) throw new BoardError("標題不可空白");
-        patch.title = d.title.trim();
-      }
-      if (d.assignee !== b.assignee) patch.assignee = nul(d.assignee);
-      if (d.requester !== b.requester) patch.requester = nul(d.requester);
-      if (d.due !== b.due) {
-        validateDue(nul(d.due));
-        patch.due = nul(d.due);
-      }
-      if (d.status !== b.status) {
-        patch.status = d.status;
-        if (d.status === "done") patch.done_at = nowIso();
-        else if (c.done_at) patch.done_at = null;
-      }
-      if (!sameSet(d.deps, b.deps)) {
-        const deps = [...d.deps];
-        const errs = validateDependencies([...snap.byId.values()], {
-          id: c.id, status: d.status, due: nul(d.due), created: c.created, depends_on: deps,
-        });
-        if (errs.length) throw new BoardError(errs.join("；"));
-        patch.depends_on = deps;
-      }
-      const bodyChanged = d.body !== b.body;
-      if (Object.keys(patch).length || bodyChanged) {
-        const next = d.body && !d.body.endsWith("\n") ? d.body + "\n" : d.body;
-        this.saving = true;
-        try {
-          await this.plugin.store.update(this.file, patch, bodyChanged ? { base: b.rawBody, next } : undefined);
-        } finally {
-          this.saving = false;
-        }
-        new Notice(`已儲存 ${c.id}`);
-      }
-      this.base = this.draft = null;
-      await this.reload();
-    } catch (e) {
-      err?.setText(e instanceof Error ? e.message : String(e));
-    }
-  }
-
   // ---------- 關閉 ----------
 
-  /** Esc / 點外面 / ×：編輯中有未存修改時先確認。 */
+  /** Esc / 點外面 / ×：內文編輯中先存檔再關；存失敗就留著讓使用者複製。 */
   close() {
-    if (this.isDirty() && !this.confirmingClose) {
-      this.confirmingClose = true;
-      const bar = this.contentEl.createDiv("ob-cm-confirm");
-      bar.createSpan({ text: "有未儲存的修改。" });
-      const discard = bar.createEl("button", { text: "捨棄並關閉", cls: "mod-warning" });
-      discard.onclick = () => this.forceClose();
-      const keep = bar.createEl("button", { text: "繼續編輯" });
-      keep.onclick = () => {
-        this.confirmingClose = false;
-        bar.remove();
-      };
-      bar.scrollIntoView({ block: "nearest" });
-      keep.focus();
-      return;
-    }
-    super.close();
+    const title = this.titleEl.querySelector<HTMLTextAreaElement>(".ob-cm-title-input");
+    if (title && title.ownerDocument.activeElement === title) title.blur();
+    if (!this.bodyEdit) return super.close();
+    void this.saveBody().then((ok) => ok && super.close());
   }
 
   private forceClose() {
-    this.base = this.draft = null;
+    this.bodyEdit = null;
     super.close();
   }
 
@@ -564,6 +588,3 @@ export class CardModal extends Modal {
   }
 }
 
-function sameSet(a: Set<string>, b: Set<string>): boolean {
-  return a.size === b.size && [...a].every((x) => b.has(x));
-}

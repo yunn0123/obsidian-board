@@ -58,6 +58,25 @@ export function latestComment(comments: Comment[]): Comment | null {
   return best;
 }
 
+/**
+ * 把內文切成「可直接編輯的正文」（留言區塊之前）與「其餘部分」（留言區塊起到檔尾，原樣保留）。
+ * 彈出視窗就地編輯內文時只改 head，留言不會被誤改或弄丟。
+ */
+export function splitAtComments(body: string): { head: string; tail: string } {
+  const lines = body.split(/\r?\n/);
+  const r = sectionRange(lines);
+  if (!r) return { head: body.replace(/\s+$/, ""), tail: "" };
+  return { head: lines.slice(0, r.start).join("\n").replace(/\s+$/, ""), tail: lines.slice(r.start).join("\n") };
+}
+
+/** 用新的正文取代留言區塊之前的部分，留言區塊（含之後）原樣保留。 */
+export function replaceHead(body: string, head: string): string {
+  const { tail } = splitAtComments(body);
+  const h = head.replace(/\s+$/, "");
+  if (!tail) return h ? `${h}\n` : "";
+  return h ? `${h}\n\n${tail}` : tail;
+}
+
 /** 去掉留言區塊後的內文（彈出視窗另外顯示留言）。 */
 export function stripComments(body: string): string {
   const lines = body.split(/\r?\n/);

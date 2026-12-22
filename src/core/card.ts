@@ -18,6 +18,8 @@ export interface Card {
   status: Status;
   assignee: string | null;
   requester: string | null;
+  /** 開始日 YYYY-MM-DD（選填，甘特圖用；沒有時甘特圖以建立日為起點）。 */
+  start: string | null;
   due: string | null;
   depends_on: string[];
   created: string | null;
@@ -31,7 +33,7 @@ export interface Card {
 }
 
 export const KNOWN_FIELDS = [
-  "id", "title", "type", "status", "assignee", "requester", "due",
+  "id", "title", "type", "status", "assignee", "requester", "start", "due",
   "depends_on", "created", "done_at", "github",
 ] as const;
 
@@ -134,6 +136,7 @@ export function parseCard(text: string, fallback: { id: string; type: string }):
     status,
     assignee: str(data.assignee),
     requester: str(data.requester),
+    start: str(data.start),
     due: str(data.due),
     depends_on: strList(data.depends_on),
     created: str(data.created),
@@ -191,6 +194,7 @@ export function newCardDocument(card: Omit<Card, "body" | "extra" | "warnings">)
     status: card.status,
     assignee: card.assignee,
     requester: card.requester,
+    ...(card.start ? { start: card.start } : {}),
     due: card.due,
     depends_on: card.depends_on,
     created: card.created,
