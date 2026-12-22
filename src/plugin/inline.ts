@@ -1,10 +1,12 @@
 // 卡片與 modal 共用的「就地編輯」小元件：依賴 popover（可停留、可點、可增刪）、人名選單、類型選單、日期選擇、依賴搜尋建議。
-import { Menu, Notice, setIcon } from "obsidian";
+import { Notice, Scope, setIcon } from "obsidian";
+import { compareText, t } from "../core/i18n";
 import type { CardPatch } from "../core/card";
 import { addDep, depCandidates, removeDep } from "../core/deps";
 import { validateDependencies } from "../core/graph";
 import type BoardPlugin from "./main";
 import { BoardCard, Snapshot } from "./store";
+import { typeColor } from "./view";
 
 export function errMsg(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
@@ -16,7 +18,7 @@ export async function savePatch(plugin: BoardPlugin, card: BoardCard, patch: Car
     await plugin.store.update(card.file, patch);
     return true;
   } catch (e) {
-    new Notice(`儲存失敗：${errMsg(e)}`);
+    new Notice(t("common.saveFailed", { msg: errMsg(e) }));
     return false;
   }
 }
@@ -31,7 +33,7 @@ export async function saveDeps(plugin: BoardPlugin, card: BoardCard, snap: Snaps
   return savePatch(plugin, card, { depends_on: deps });
 }
 
-/** 便條板上出現過的人名（負責人、提出人、我）。 */
+/** 已知成員：我、各卡出現過的負責人／提出人、presence 裡的人。 */
 export function knownPeople(plugin: BoardPlugin, snap: Snapshot): string[] {
   const s = new Set<string>();
   const me = plugin.settings.myName.trim();
@@ -40,62 +42,190 @@ export function knownPeople(plugin: BoardPlugin, snap: Snapshot): string[] {
     if (c.assignee) s.add(c.assignee);
     if (c.requester) s.add(c.requester);
   }
-  return [...s].sort((a, b) => a.localeCompare(b, "zh-Hant"));
+  for (const n of plugin.presenceNames) s.add(n);
+  return [...s].sort((a, b) => compareText(a, b));
 }
 
-/** 浮動的單行輸入框（貼在 anchor 下方），Enter 送出、Esc / 點外面取消。 */
-export function floatingInput(anchor: HTMLElement, opts: { value?: string; placeholder?: string; onSubmit: (v: string) => void }) {
+// ---------- 自繪下拉選單 ----------
+// 不用 Obsidian 的 Menu：macOS 預設是原生選單，外觀跟主題不一致，也拍不到截圖。
+
+export interface PickItem {
+  value: string;
+  label: string;
+  /** 人名：前面畫頭像 */
+  person?: boolean;
+  /** 類型：前面畫色點（ob-color-*） */
+  color?: string;
+  icon?: string;
+  hint?: string;
+}
+
+let openMenu: { el: HTMLElement; anchor: HTMLElement; close: () => void } | null = null;
+
+export function closeDropdown() {
+  openMenu?.close();
+}
+
+/**
+ * 在 anchor 下方打開單選選單。點一下就選；↑↓ + Enter 也可以；Esc / 點外面關閉。
+ * addNew：最後一列「新增…」，點了在選單裡變成輸入框（給新的人名或類型）。
+ */
+export function dropdown(
+  anchor: HTMLElement,
+  plugin: BoardPlugin,
+  opts: {
+    items: PickItem[];
+    current: string | null;
+    onPick: (v: string) => void;
+    addNew?: { label: string; placeholder: string; onSubmit: (v: string) => void };
+    clear?: { label: string; onClear: () => void };
+  },
+) {
+  const wasOpenHere = openMenu?.anchor === anchor;
+  closeDropdown();
+  if (wasOpenHere) return; // 再點一次同一個按鈕＝關閉
   const doc = anchor.ownerDocument;
-  const box = doc.body.createDiv("ob-float-input");
-  const input = box.createEl("input", { type: "text", attr: { placeholder: opts.placeholder ?? "" } });
-  input.value = opts.value ?? "";
-  const r = anchor.getBoundingClientRect();
-  box.setCssProps({ left: `${Math.max(8, r.left)}px`, top: `${r.bottom + 6}px` });
+  const el = doc.body.createDiv({ cls: "ob-menu", attr: { role: "listbox" } });
+  anchor.addClass("is-menu-open");
+  const rows: { el: HTMLElement; run: () => void }[] = [];
+  let active = Math.max(0, opts.items.findIndex((i) => i.value === opts.current));
+
   const close = () => {
     doc.removeEventListener("mousedown", onDown, true);
-    box.remove();
+    plugin.app.keymap.popScope(scope);
+    anchor.removeClass("is-menu-open");
+    el.remove();
+    if (openMenu?.el === el) openMenu = null;
   };
-  const onDown = (e: MouseEvent) => {
-    if (!box.contains(e.target as Node)) close();
+  const choose = (fn: () => void) => {
+    close();
+    fn();
   };
-  doc.addEventListener("mousedown", onDown, true);
-  input.onkeydown = (e) => {
-    if (e.key === "Enter" && !e.isComposing) {
-      e.preventDefault();
-      const v = input.value;
-      close();
-      opts.onSubmit(v);
-    } else if (e.key === "Escape") {
-      e.preventDefault();
-      e.stopPropagation();
-      close();
-    }
+  const paintActive = () => rows.forEach((r, i) => r.el.toggleClass("is-active", i === active));
+  const track = (row: HTMLElement) => {
+    row.onmouseenter = () => {
+      active = rows.findIndex((r) => r.el === row);
+      paintActive();
+    };
   };
-  window.setTimeout(() => input.select(), 0);
-}
 
-/** 人名選單：列出已知的人、未指派、輸入其他名字。 */
-export function personMenu(evt: MouseEvent, plugin: BoardPlugin, snap: Snapshot, current: string | null, onPick: (v: string | null) => void) {
-  const anchor = evt.currentTarget as HTMLElement;
-  const menu = new Menu();
-  for (const n of knownPeople(plugin, snap)) {
-    menu.addItem((i) => i.setTitle(n).setChecked(n === current).onClick(() => n !== current && onPick(n)));
+  for (const it of opts.items) {
+    const row = el.createDiv({ cls: ["ob-menu-item", it.value === opts.current ? "is-selected" : ""].filter(Boolean), attr: { role: "option" } });
+    if (it.person) plugin.avatar(row, it.value, { size: "xs", tooltip: "" });
+    else if (it.color) row.createSpan({ cls: `ob-dot ob-color-${it.color}` });
+    else if (it.icon) setIcon(row.createSpan("ob-menu-icon"), it.icon);
+    row.createSpan({ cls: "ob-menu-label", text: it.label });
+    if (it.hint) row.createSpan({ cls: "ob-menu-hint", text: it.hint });
+    if (it.value === opts.current) setIcon(row.createSpan("ob-menu-check"), "check");
+    const run = () => choose(() => it.value !== opts.current && opts.onPick(it.value));
+    row.onclick = run;
+    track(row);
+    rows.push({ el: row, run });
   }
-  menu.addSeparator();
-  menu.addItem((i) =>
-    i.setTitle("輸入其他名字…").setIcon("pencil").onClick(() =>
-      floatingInput(anchor, { value: current ?? "", placeholder: "名字", onSubmit: (v) => onPick(v.trim() || null) }),
-    ),
-  );
-  if (current) menu.addItem((i) => i.setTitle("清除").setIcon("x").onClick(() => onPick(null)));
-  menu.showAtMouseEvent(evt);
+  if (!opts.items.length) el.createDiv({ cls: "ob-menu-empty", text: t("menu.empty") });
+  if (opts.addNew || (opts.clear && opts.current)) el.createDiv("ob-menu-sep");
+  if (opts.addNew) {
+    const add = opts.addNew;
+    const row = el.createDiv("ob-menu-item ob-menu-add");
+    setIcon(row.createSpan("ob-menu-icon"), "plus");
+    row.createSpan({ cls: "ob-menu-label", text: add.label });
+    const run = () => {
+      // 選單裡就地變成輸入框
+      row.empty();
+      row.addClass("is-input");
+      setIcon(row.createSpan("ob-menu-icon"), "plus");
+      const input = row.createEl("input", { type: "text", attr: { placeholder: add.placeholder } });
+      input.onkeydown = (e) => {
+        // Enter 由 keymap scope 處理；這裡只擋掉不讓它冒泡到彈出視窗
+        if (e.key === "Enter") e.stopPropagation();
+      };
+      window.setTimeout(() => input.focus(), 0);
+    };
+    row.onclick = () => !row.hasClass("is-input") && run();
+    track(row);
+    rows.push({ el: row, run });
+  }
+  if (opts.clear && opts.current) {
+    const clear = opts.clear;
+    const row = el.createDiv("ob-menu-item ob-menu-clear");
+    setIcon(row.createSpan("ob-menu-icon"), "x");
+    row.createSpan({ cls: "ob-menu-label", text: clear.label });
+    const run = () => choose(clear.onClear);
+    row.onclick = run;
+    track(row);
+    rows.push({ el: row, run });
+  }
+  paintActive();
+
+  const onDown = (e: MouseEvent) => {
+    const tg = e.target as Node;
+    if (!el.contains(tg) && !anchor.contains(tg)) close();
+  };
+  // 鍵盤走 Obsidian 的 keymap scope：Esc 只關選單，不會連彈出視窗一起關
+  const scope = new Scope(plugin.app.scope);
+  const inputValue = () => {
+    const a = doc.activeElement as HTMLInputElement | null;
+    return a && el.contains(a) && a.tagName === "INPUT" ? a : null;
+  };
+  scope.register([], "Escape", () => {
+    close();
+    return false;
+  });
+  scope.register([], "ArrowDown", () => {
+    if (inputValue()) return true;
+    active = (active + 1) % rows.length;
+    paintActive();
+    return false;
+  });
+  scope.register([], "ArrowUp", () => {
+    if (inputValue()) return true;
+    active = (active - 1 + rows.length) % rows.length;
+    paintActive();
+    return false;
+  });
+  scope.register([], "Enter", (e) => {
+    const input = inputValue();
+    if (input) {
+      if (e.isComposing) return true;
+      const v = input.value.trim();
+      if (v && opts.addNew) choose(() => opts.addNew!.onSubmit(v));
+      return false;
+    }
+    rows[active]?.run();
+    return false;
+  });
+  plugin.app.keymap.pushScope(scope);
+  doc.addEventListener("mousedown", onDown, true);
+  openMenu = { el, anchor, close };
+
+  const r = anchor.getBoundingClientRect();
+  const win = doc.defaultView ?? window;
+  const pr = el.getBoundingClientRect();
+  const left = Math.max(8, Math.min(r.left, win.innerWidth - pr.width - 8));
+  const below = r.bottom + 4;
+  el.setCssProps({ left: `${left}px`, top: `${below + pr.height > win.innerHeight - 8 ? Math.max(8, r.top - pr.height - 4) : below}px` });
 }
 
-/** 類型選單（換類型＝搬欄並重新編號）。 */
-export function typeMenu(evt: MouseEvent, snap: Snapshot, current: string, onPick: (t: string) => void) {
-  const menu = new Menu();
-  for (const t of snap.types) menu.addItem((i) => i.setTitle(t).setChecked(t === current).onClick(() => t !== current && onPick(t)));
-  menu.showAtMouseEvent(evt);
+/** 人名選單：已知成員點選；「新增…」輸入新名字；「清除」。 */
+export function personMenu(evt: MouseEvent, plugin: BoardPlugin, snap: Snapshot, current: string | null, onPick: (v: string | null) => void) {
+  const me = plugin.settings.myName.trim();
+  dropdown(evt.currentTarget as HTMLElement, plugin, {
+    items: knownPeople(plugin, snap).map((n) => ({ value: n, label: n, person: true, hint: n === me ? t("menu.me") : undefined })),
+    current,
+    onPick: (v) => onPick(v),
+    addNew: { label: t("menu.addPerson"), placeholder: t("menu.personPlaceholder"), onSubmit: (v) => onPick(v) },
+    clear: { label: t("menu.clear"), onClear: () => onPick(null) },
+  });
+}
+
+/** 類型選單（換類型＝搬欄並重新編號）；「新增類型…」會建立新資料夾。 */
+export function typeMenu(evt: MouseEvent, plugin: BoardPlugin, snap: Snapshot, current: string, onPick: (t: string) => void) {
+  dropdown(evt.currentTarget as HTMLElement, plugin, {
+    items: snap.types.map((ty) => ({ value: ty, label: ty, color: typeColor(ty, snap.types) })),
+    current,
+    onPick,
+    addNew: { label: t("menu.addType"), placeholder: t("menu.typePlaceholder"), onSubmit: onPick },
+  });
 }
 
 /** 搬類型並提示新 id。 */
@@ -105,10 +235,10 @@ export async function moveCard(plugin: BoardPlugin, card: BoardCard, toType: str
     const fresh = snap.cards.find((c) => c.file === card.file) ?? card;
     const r = await plugin.store.move(fresh, toType, snap);
     if (!r) return null;
-    new Notice(`已移到「${toType}」：${r.oldId} → ${r.newId}`);
+    new Notice(t("move.done", { type: toType, from: r.oldId, to: r.newId }));
     return r.newId;
   } catch (e) {
-    new Notice(`移動失敗：${errMsg(e)}`);
+    new Notice(t("move.failed", { msg: errMsg(e) }));
     return null;
   }
 }
@@ -141,7 +271,7 @@ export function pickDate(anchor: HTMLElement, value: string | null, onPick: (v: 
 }
 
 /** 依賴搜尋輸入 + 建議清單（popover 與 modal 共用）。 */
-export function depAdder(parent: HTMLElement, snap: Snapshot, card: BoardCard, onAdd: (id: string) => void, placeholder = "新增依賴…"): HTMLInputElement {
+export function depAdder(parent: HTMLElement, snap: Snapshot, card: BoardCard, onAdd: (id: string) => void, placeholder = t("deps.addPlaceholder")): HTMLInputElement {
   const wrap = parent.createDiv("ob-dep-adder");
   const row = wrap.createDiv("ob-dep-adder-row");
   setIcon(row.createSpan("ob-field-icon"), "plus");
@@ -154,7 +284,7 @@ export function depAdder(parent: HTMLElement, snap: Snapshot, card: BoardCard, o
     if (input.ownerDocument.activeElement !== input && !input.value) return list.hide();
     items = depCandidates([...snap.byId.values()], card.depends_on, card.id, input.value) as BoardCard[];
     if (!items.length) {
-      list.createDiv({ cls: "ob-dep-suggest-empty", text: "沒有符合的便條紙" });
+      list.createDiv({ cls: "ob-dep-suggest-empty", text: t("common.noMatch") });
       return list.show();
     }
     active = Math.min(active, items.length - 1);
@@ -162,7 +292,7 @@ export function depAdder(parent: HTMLElement, snap: Snapshot, card: BoardCard, o
       const it = list.createDiv({ cls: ["ob-dep-suggest-item", i === active ? "is-active" : "", c.status === "done" ? "is-done" : ""].filter(Boolean) });
       it.createSpan({ cls: "ob-id", text: c.id });
       it.createSpan({ cls: "ob-dep-suggest-title", text: c.title });
-      if (c.status === "done") it.createSpan({ cls: "ob-dep-done", text: "已完成" });
+      if (c.status === "done") it.createSpan({ cls: "ob-dep-done", text: t("common.done") });
       it.onmousedown = (e) => {
         e.preventDefault();
         onAdd(c.id);
@@ -246,8 +376,8 @@ export function showDepsPopover(
   const doc = anchor.ownerDocument;
   const el = doc.body.createDiv({ cls: ["ob-deps-popover", opts.pinned ? "is-pinned" : ""].filter(Boolean) });
   const onDown = (e: MouseEvent) => {
-    const t = e.target as Node;
-    if (!el.contains(t) && !anchor.contains(t) && !(t as HTMLElement).closest?.(".menu")) hideDepsPopover();
+    const tg = e.target as Node;
+    if (!el.contains(tg) && !anchor.contains(tg) && !(tg as HTMLElement).closest?.(".ob-menu")) hideDepsPopover();
   };
   doc.addEventListener("mousedown", onDown, true);
   pop = { el, cardId: c.id, pinned: !!opts.pinned, cleanup: () => doc.removeEventListener("mousedown", onDown, true) };
@@ -256,9 +386,9 @@ export function showDepsPopover(
 
   const done = c.depends_on.filter((d) => snap.byId.get(d)?.status === "done").length;
   const head = el.createDiv("ob-dp-head");
-  head.createSpan({ text: "依賴" });
-  if (c.depends_on.length) head.createSpan({ cls: "ob-dp-count", text: `${done}/${c.depends_on.length} 完成` });
-  if (!c.depends_on.length) el.createDiv({ cls: "ob-dp-empty", text: "還沒有依賴" });
+  head.createSpan({ text: t("deps.title") });
+  if (c.depends_on.length) head.createSpan({ cls: "ob-dp-count", text: t("deps.doneCount", { done, total: c.depends_on.length }) });
+  if (!c.depends_on.length) el.createDiv({ cls: "ob-dp-empty", text: t("deps.none") });
   const update = async (deps: string[]) => {
     if (pop) pop.pinned = true;
     repin = { cardId: c.id, focusAdd: true };
@@ -271,22 +401,22 @@ export function showDepsPopover(
     if (d?.status === "done") setIcon(box, "check");
     else if (!d) setIcon(box, "x");
     row.createSpan({ cls: "ob-id", text: id });
-    row.createSpan({ cls: "ob-dp-title", text: d ? d.title : "不存在" });
+    row.createSpan({ cls: "ob-dp-title", text: d ? d.title : t("common.missing") });
     if (d) {
-      row.setAttr("title", `開啟 ${id}`);
+      row.setAttr("title", t("deps.open", { id }));
       row.onclick = () => {
         hideDepsPopover();
         plugin.openCard(d.file);
       };
     }
-    const rm = row.createEl("button", { cls: "ob-dp-remove clickable-icon", attr: { "aria-label": `移除依賴 ${id}` } });
+    const rm = row.createEl("button", { cls: "ob-dp-remove clickable-icon", attr: { "aria-label": t("deps.remove", { id }) } });
     setIcon(rm, "x");
     rm.onclick = (e) => {
       e.stopPropagation();
       void update(removeDep(c.depends_on, id));
     };
   }
-  if (inCycle) el.createDiv({ cls: "ob-dp-note", text: "循環依賴：這張和它的依賴互相等待" });
+  if (inCycle) el.createDiv({ cls: "ob-dp-note", text: t("deps.cycleNote") });
   const add = depAdder(el, snap, c, (id) => void update(addDep(c.depends_on, id)));
   add.addEventListener("focus", () => pop && (pop.pinned = true));
   if (opts.focusAdd) window.setTimeout(() => add.focus(), 0);

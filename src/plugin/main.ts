@@ -1,4 +1,6 @@
-import { AbstractInputSuggest, App, debounce, Plugin, PluginSettingTab, Setting, TAbstractFile, TFile } from "obsidian";
+import { AbstractInputSuggest, App, debounce, getLanguage, Plugin, PluginSettingTab, Setting, TAbstractFile, TFile } from "obsidian";
+import { Comment, commentKey } from "../core/comments";
+import { compareText, langFromLocale, setLang, t } from "../core/i18n";
 import { CardState, CHANGE_KINDS, ChangeKind } from "../core/changes";
 import { isImagePath } from "../core/images";
 import { BoardNotification, KIND_LABEL, NOTIFY_DEFAULTS, Notifier, NotifySettings } from "./notify";
@@ -23,10 +25,12 @@ export interface BoardSettings {
   notifications: BoardNotification[];
   /** 上次看過的每張便條紙狀態（id → 精簡狀態）；null = 還沒有基準 */
   lastSeen: Record<string, CardState> | null;
+  /** 每個人各自的留言已讀：便條紙 id → 已讀留言的 key（commentKey）。只存在這台電腦，不寫進便條紙。 */
+  commentReads: Record<string, string[]>;
 }
 
 const DEFAULTS: BoardSettings = { boardFolder: "便條板", myName: "", mode: "columns", onlyMine: false, avatars: {}, showThumbnails: true,
-  notify: NOTIFY_DEFAULTS, notifications: [], lastSeen: null,
+  notify: NOTIFY_DEFAULTS, notifications: [], lastSeen: null, commentReads: {},
 };
 
 export default class BoardPlugin extends Plugin {
@@ -35,7 +39,12 @@ export default class BoardPlugin extends Plugin {
   presence!: Presence;
   notifier!: Notifier;
 
+  /** presence 資料夾裡出現過的人（含離線），人名選單用 */
+  presenceNames: string[] = [];
+
   async onload() {
+    // 介面語言跟著 Obsidian：中文 → 繁中，其它 → 英文
+    setLang(langFromLocale(typeof getLanguage === "function" ? getLanguage() : window.localStorage.getItem("language")));
     await this.loadSettings();
     this.store = new BoardStore(this.app, () => this.settings.boardFolder);
     this.presence = new Presence(this.app, () => this.store.root, () => this.settings.myName);
@@ -43,9 +52,9 @@ export default class BoardPlugin extends Plugin {
     this.store.onLocalWrite = (path, content) => this.notifier.markLocal(path, content);
 
     this.registerView(VIEW_TYPE, (leaf) => new BoardView(leaf, this));
-    this.addRibbonIcon("sticky-note", "開啟便條板", () => void this.activateView());
-    this.addCommand({ id: "open-board", name: "開啟便條板", callback: () => void this.activateView() });
-    this.addCommand({ id: "create-card", name: "新增便條紙", callback: () => void this.openCreateModal() });
+    this.addRibbonIcon("sticky-note", t("cmd.openBoard"), () => void this.activateView());
+    this.addCommand({ id: "open-board", name: t("cmd.openBoard"), callback: () => void this.activateView() });
+    this.addCommand({ id: "create-card", name: t("cmd.createCard"), callback: () => void this.openCreateModal() });
     this.addSettingTab(new BoardSettingTab(this.app, this));
 
     // 檔案變動（自己改、MCP 從外部寫入、Relay 同步進來）→ 重新整理畫面
@@ -84,7 +93,7 @@ export default class BoardPlugin extends Plugin {
       window.setTimeout(() => void this.notifier.init().catch((e) => console.error("[sticky-board] notify", e)), 1500);
     });
 
-    this.addCommand({ id: "open-notifications", name: "開啟通知", callback: () => void this.activateView().then(() => this.openNotificationPanel()) });
+    this.addCommand({ id: "open-notifications", name: t("cmd.openNotifications"), callback: () => void this.activateView().then(() => this.openNotificationPanel()) });
   }
 
   onunload() {
@@ -158,6 +167,19 @@ export default class BoardPlugin extends Plugin {
     return renderAvatar(parent, name, img, opts);
   }
 
+  isCommentRead(cardId: string, c: Comment): boolean {
+    return this.settings.commentReads[cardId]?.includes(commentKey(c)) ?? false;
+  }
+
+  async markCommentsRead(cardId: string, cs: Comment[]) {
+    const set = new Set(this.settings.commentReads[cardId] ?? []);
+    for (const c of cs) set.add(commentKey(c));
+    // 每張卡最多記 200 則，避免 data.json 無限長大
+    this.settings.commentReads[cardId] = [...set].slice(-200);
+    await this.saveSettings();
+    this.refreshViews();
+  }
+
   refreshViews() {
     this.forEachView((v) => void v.refresh());
   }
@@ -165,6 +187,7 @@ export default class BoardPlugin extends Plugin {
   async loadSettings() {
     this.settings = Object.assign({}, DEFAULTS, (await this.loadData()) as Partial<BoardSettings> | null);
     this.settings.avatars = { ...(this.settings.avatars ?? {}) };
+    this.settings.commentReads = { ...(this.settings.commentReads ?? {}) };
     const n = this.settings.notify ?? NOTIFY_DEFAULTS;
     this.settings.notify = { ...NOTIFY_DEFAULTS, ...n, kinds: { ...NOTIFY_DEFAULTS.kinds, ...(n.kinds ?? {}) } };
     this.settings.notifications = Array.isArray(this.settings.notifications) ? this.settings.notifications : [];
@@ -185,8 +208,8 @@ class BoardSettingTab extends PluginSettingTab {
     containerEl.empty();
     containerEl.addClass("ob-settings");
     new Setting(containerEl)
-      .setName("便條板資料夾")
-      .setDesc("vault 內的路徑，例：便條板 或 posts/便條板。要和 Relay 共享的資料夾一致。")
+      .setName(t("set.folder"))
+      .setDesc(t("set.folderDesc"))
       .addText((t) =>
         t
           .setPlaceholder("便條板")
@@ -198,8 +221,8 @@ class BoardSettingTab extends PluginSettingTab {
           }),
       );
     new Setting(containerEl)
-      .setName("我的名字")
-      .setDesc("要和便條紙的 assignee / requester 寫法一致（例：A）。用於「只看指派給我」、新增時的預設提出人、以及「誰在看哪張」。")
+      .setName(t("set.myName"))
+      .setDesc(t("set.myNameDesc"))
       .addText((t) =>
         t.setValue(this.plugin.settings.myName).onChange(async (v) => {
           this.plugin.settings.myName = v.trim();
@@ -208,8 +231,8 @@ class BoardSettingTab extends PluginSettingTab {
         }),
       );
     new Setting(containerEl)
-      .setName("卡片顯示圖片縮圖")
-      .setDesc("便條紙內文或留言有圖片時，在卡片上顯示第一張的小縮圖。")
+      .setName(t("set.thumbs"))
+      .setDesc(t("set.thumbsDesc"))
       .addToggle((t) =>
         t.setValue(this.plugin.settings.showThumbnails).onChange(async (v) => {
           this.plugin.settings.showThumbnails = v;
@@ -229,12 +252,12 @@ class BoardSettingTab extends PluginSettingTab {
     };
     new Setting(el)
       .setHeading()
-      .setName("通知")
-      .setDesc("對方新增、修改便條紙時通知你（只在 Obsidian 開著時即時通知；關著時的變更會在下次開啟時整理成一則摘要）。通知與已讀狀態存在這台電腦的 plugin 設定，不寫進便條紙。");
+      .setName(t("set.notify"))
+      .setDesc(t("set.notifyDesc"));
     for (const k of CHANGE_KINDS) {
       new Setting(el)
         .setName(KIND_LABEL[k])
-        .setDesc(KIND_DESC[k])
+        .setDesc(kindDesc(k))
         .addToggle((t) =>
           t.setValue(n.kinds[k]).onChange(async (v) => {
             n.kinds[k] = v;
@@ -243,8 +266,8 @@ class BoardSettingTab extends PluginSettingTab {
         );
     }
     new Setting(el)
-      .setName("只通知指派給我的")
-      .setDesc("只通知負責人是「我的名字」的便條紙。")
+      .setName(t("set.onlyMine"))
+      .setDesc(t("set.onlyMineDesc"))
       .addToggle((t) =>
         t.setValue(n.onlyMine).onChange(async (v) => {
           n.onlyMine = v;
@@ -252,8 +275,8 @@ class BoardSettingTab extends PluginSettingTab {
         }),
       );
     new Setting(el)
-      .setName("跳出 Obsidian 通知")
-      .setDesc("右上角的小通知（Notice）。關掉的話只在鈴鐺累積未讀數。")
+      .setName(t("set.notice"))
+      .setDesc(t("set.noticeDesc"))
       .addToggle((t) =>
         t.setValue(n.notice).onChange(async (v) => {
           n.notice = v;
@@ -261,8 +284,8 @@ class BoardSettingTab extends PluginSettingTab {
         }),
       );
     new Setting(el)
-      .setName("桌面通知")
-      .setDesc("Obsidian 不在前景時，用作業系統的通知中心提醒（第一次可能要在系統設定允許 Obsidian 發通知）。")
+      .setName(t("set.desktop"))
+      .setDesc(t("set.desktopDesc"))
       .addToggle((t) =>
         t.setValue(n.desktop).onChange(async (v) => {
           n.desktop = v;
@@ -276,8 +299,8 @@ class BoardSettingTab extends PluginSettingTab {
   private async renderAvatars(el: HTMLElement) {
     new Setting(el)
       .setHeading()
-      .setName("頭像")
-      .setDesc("預設顯示名字的第一個字；要用照片就填 vault 內的圖片路徑（例：附件/ben.png）。只存在這台電腦的 plugin 設定，不會寫進便條紙。");
+      .setName(t("set.avatars"))
+      .setDesc(t("set.avatarsDesc"));
     const s = this.plugin.settings;
     const snap = await this.plugin.store.load();
     const names = new Set<string>();
@@ -285,10 +308,10 @@ class BoardSettingTab extends PluginSettingTab {
     for (const c of snap.cards) for (const n of [c.assignee, c.requester]) if (n?.trim()) names.add(n.trim());
     for (const n of Object.keys(s.avatars)) names.add(n);
     if (!names.size) {
-      el.createDiv({ cls: "setting-item-description", text: "便條板上還沒有任何負責人或提出人。" });
+      el.createDiv({ cls: "setting-item-description", text: t("set.noPeople") });
       return;
     }
-    for (const name of [...names].sort((a, b) => a.localeCompare(b))) {
+    for (const name of [...names].sort((a, b) => compareText(a, b))) {
       const row = new Setting(el).setName(name);
       const preview = row.nameEl.createSpan("ob-settings-avatar");
       row.nameEl.prepend(preview);
@@ -296,12 +319,12 @@ class BoardSettingTab extends PluginSettingTab {
         preview.empty();
         this.plugin.avatar(preview, name, { size: "m", tooltip: "" });
         const path = s.avatars[name];
-        row.setDesc(path && !(this.app.vault.getAbstractFileByPath(path) instanceof TFile) ? "找不到這個檔案，先用首字顯示" : "");
+        row.setDesc(path && !(this.app.vault.getAbstractFileByPath(path) instanceof TFile) ? t("set.avatarMissing") : "");
       };
-      row.addText((t) => {
-        t.setPlaceholder("圖片路徑（選填）").setValue(s.avatars[name] ?? "");
-        new ImageSuggest(this.app, t.inputEl, (v) => t.setValue(v).onChanged());
-        t.onChange(async (v) => {
+      row.addText((tx) => {
+        tx.setPlaceholder(t("set.avatarPath")).setValue(s.avatars[name] ?? "");
+        new ImageSuggest(this.app, tx.inputEl, (v) => tx.setValue(v).onChanged());
+        tx.onChange(async (v) => {
           const path = v.trim();
           if (path) s.avatars[name] = path;
           else delete s.avatars[name];
@@ -316,13 +339,7 @@ class BoardSettingTab extends PluginSettingTab {
 }
 
 
-const KIND_DESC: Record<ChangeKind, string> = {
-  created: "對方新增了便條紙",
-  status: "對方把便條紙改成待辦／進行中／完成",
-  comment: "對方留言",
-  assigned: "便條紙被指派給你",
-  edited: "標題、截止日、依賴、內文等其他修改（預設關閉）",
-};
+const kindDesc = (k: ChangeKind) => t(`kindDesc.${k}`);
 
 /** 輸入框下拉建議 vault 內的圖片。 */
 class ImageSuggest extends AbstractInputSuggest<TFile> {

@@ -5,7 +5,7 @@ import { randomBytes } from "node:crypto";
 import {
   applyPatch, Card, CardPatch, GithubRef, newCardDocument, nowIso, parseCard, serialize, Status, STATUSES,
 } from "./card.js";
-import { appendCommentToFile, commentTime } from "./comments.js";
+import { appendCommentToFile, commentTime, mapBodyOfFile, reopenComments, resolveComments } from "./comments.js";
 import { plan, Plan, validateDependencies } from "./graph.js";
 import { planMove, renameDeps, renameLinks } from "./move.js";
 import { BoardError, ID_RE, isHidden, nextId, validateDue, validateTypeName } from "./rules.js";
@@ -230,6 +230,30 @@ export class Board {
     if (!text?.trim()) throw new BoardError("留言不可空白");
     const abs = path.join(this.dir, current.file);
     await atomicWrite(abs, appendCommentToFile(await fs.readFile(abs, "utf8"), { author: author.trim(), at, text }));
+    return this.get(id);
+  }
+
+  /** 整串留言標為已結束（在留言區塊最後加一行標記）。 */
+  async resolveComments(id: string, by: string, at = commentTime()): Promise<LoadedCard> {
+    const current = await this.get(id);
+    if (!by?.trim()) throw new BoardError("by 不可空白");
+    const abs = path.join(this.dir, current.file);
+    const raw = await fs.readFile(abs, "utf8");
+    let out: string;
+    try {
+      out = mapBodyOfFile(raw, (b) => resolveComments(b, { at, by: by.trim() }));
+    } catch (e) {
+      throw new BoardError(e instanceof Error ? e.message : String(e));
+    }
+    await atomicWrite(abs, out);
+    return this.get(id);
+  }
+
+  /** 重新開啟：刪掉最後一個已結束標記。 */
+  async reopenComments(id: string): Promise<LoadedCard> {
+    const current = await this.get(id);
+    const abs = path.join(this.dir, current.file);
+    await atomicWrite(abs, mapBodyOfFile(await fs.readFile(abs, "utf8"), reopenComments));
     return this.get(id);
   }
 

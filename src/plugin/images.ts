@@ -1,4 +1,5 @@
 // 便條紙圖片：存檔（遵守使用者的附件資料夾設定）、縮圖、找不到時的佔位、lightbox。
+import { t } from "../core/i18n";
 import { App, Modal, Notice, setIcon, TFile } from "obsidian";
 import { isImagePath } from "../core/images";
 
@@ -12,7 +13,7 @@ export function resolveImage(app: App, link: string, sourcePath: string): TFile 
 export function renderMissing(parent: HTMLElement, link: string, cls = ""): HTMLElement {
   const el = parent.createDiv({ cls: ["ob-img-missing", cls].filter(Boolean), attr: { title: link } });
   setIcon(el.createSpan("ob-img-missing-icon"), "image-off");
-  el.createSpan({ cls: "ob-img-missing-text", text: "圖片尚未同步" });
+  el.createSpan({ cls: "ob-img-missing-text", text: t("img.notSynced") });
   return el;
 }
 
@@ -76,7 +77,7 @@ export async function saveImages(app: App, files: File[], sourcePath: string): P
     try {
       out.push(await saveImage(app, f, sourcePath));
     } catch (e) {
-      new Notice(`圖片存檔失敗：${e instanceof Error ? e.message : String(e)}`);
+      new Notice(t("img.saveFailed", { msg: e instanceof Error ? e.message : String(e) }));
     }
   }
   return out;
@@ -196,8 +197,8 @@ export class Lightbox extends Modal {
         setIcon(b, icon);
         b.onclick = () => this.go(dir);
       };
-      nav(-1, "chevron-left", "上一張（←）");
-      nav(1, "chevron-right", "下一張（→）");
+      nav(-1, "chevron-left", t("img.prev"));
+      nav(1, "chevron-right", t("img.next"));
     }
     const bar = el.createDiv("ob-lb-bar");
     bar.createSpan({ cls: "ob-lb-name", text: f?.name ?? link });

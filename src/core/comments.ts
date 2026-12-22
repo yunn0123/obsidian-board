@@ -10,6 +10,7 @@
 // 只是各自多一行，Relay 合併也不容易衝突。不符合格式的行會原樣保留、不當成留言。
 
 import { splitFrontmatter } from "./card.js";
+import { getLang, Lang } from "./i18n.js";
 
 export const COMMENTS_HEADING = "## 留言";
 
@@ -36,6 +37,85 @@ function sectionRange(lines: string[]): { start: number; end: number } | null {
     }
   }
   return { start, end };
+}
+
+// 「留言已結束」標記：留言區塊裡的一行 Obsidian 註解（閱讀模式不顯示），手寫也可以。
+//
+//   %% 已結束 · 2026-12-23 10:00 · 小安 %%
+//
+// 意思是「這一行之前（檔案順序）的留言都已結束」。之後新加的留言照常顯示；可以有多個標記，
+// 以最後一個為準。英文 `resolved` 也接受。要重新開啟就刪掉最後一個標記。
+const RESOLVED_RE = /^%%[ \t]*(?:已結束|resolved)[ \t]*[·|][ \t]*(\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2})[ \t]*[·|][ \t]*(.*?)[ \t]*%%[ \t]*$/i;
+
+export interface ResolvedMark {
+  at: string;
+  by: string;
+}
+
+export interface Thread {
+  comments: (Comment & { resolved: boolean })[];
+  /** 最後一個「已結束」標記；沒有則為 null */
+  resolved: (ResolvedMark & { count: number }) | null;
+}
+
+/** 留言加上是否已結束（在最後一個結束標記之前）。 */
+export function parseThread(body: string): Thread {
+  const lines = body.split(/\r?\n/);
+  const r = sectionRange(lines);
+  if (!r) return { comments: [], resolved: null };
+  const out: Thread["comments"] = [];
+  let mark: ResolvedMark | null = null;
+  let upTo = 0;
+  for (const l of lines.slice(r.start + 1, r.end)) {
+    const t = l.trimEnd();
+    const rm = RESOLVED_RE.exec(t.trim());
+    if (rm) {
+      mark = { at: rm[1].replace("T", " "), by: rm[2].trim() };
+      upTo = out.length;
+      continue;
+    }
+    const m = LINE_RE.exec(t);
+    if (m) out.push({ author: m[1].trim(), at: m[2].replace("T", " "), text: m[3].trim(), resolved: false });
+  }
+  for (let i = 0; i < upTo; i++) out[i].resolved = true;
+  return { comments: out, resolved: mark ? { ...mark, count: upTo } : null };
+}
+
+export function formatResolved(m: ResolvedMark): string {
+  return `%% 已結束 · ${m.at} · ${m.by.replace(/[·|%\r\n]/g, " ").trim()} %%`;
+}
+
+/** 把目前所有留言標為已結束：在留言區塊最後加一行標記。沒有留言時不動。 */
+export function resolveComments(body: string, m: ResolvedMark): string {
+  if (!parseComments(body).length) throw new Error("沒有留言可以標為已結束");
+  return insertAtSectionEnd(body, formatResolved(m));
+}
+
+/** 重新開啟：刪掉最後一個「已結束」標記。 */
+export function reopenComments(body: string): string {
+  const lines = body.split(/\r?\n/);
+  const r = sectionRange(lines);
+  if (!r) return body;
+  for (let i = r.end - 1; i > r.start; i--) {
+    if (RESOLVED_RE.test(lines[i].trim())) {
+      lines.splice(i, 1);
+      return lines.join("\n");
+    }
+  }
+  return body;
+}
+
+/** 對整個檔案（含 frontmatter）套用內文轉換，frontmatter 一個字都不動。 */
+export function mapBodyOfFile(raw: string, fn: (body: string) => string): string {
+  const { body } = splitFrontmatter(raw);
+  return raw.slice(0, raw.length - body.length) + fn(body);
+}
+
+/** 一則留言的識別字（每個人各自的「已讀」用）：時間 + 作者 + 內容雜湊。 */
+export function commentKey(c: Comment): string {
+  let h = 5381;
+  for (let i = 0; i < c.text.length; i++) h = ((h << 5) + h + c.text.charCodeAt(i)) >>> 0;
+  return `${c.at}|${c.author}|${h.toString(36)}`;
 }
 
 /** 依檔案順序回傳所有留言。 */
@@ -96,7 +176,12 @@ export function formatComment(c: Comment): string {
 export function appendComment(body: string, c: Comment): string {
   if (!c.author.trim()) throw new Error("留言需要作者名字");
   if (!c.text.trim()) throw new Error("留言不可空白");
-  const line = formatComment(c);
+  return insertAtSectionEnd(body, formatComment(c));
+}
+
+/** 在留言區塊內最後一個非空行之後插入一行；沒有區塊就建立。 */
+
+function insertAtSectionEnd(body: string, line: string): string {
   const lines = body.split(/\r?\n/);
   const r = sectionRange(lines);
   if (!r) {
@@ -125,18 +210,19 @@ export function commentTime(d = new Date()): string {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
 }
 
-/** `剛剛`、`5 分鐘前`、`2 小時前`、`昨天`、`3 天前`；超過 30 天顯示日期。 */
-export function relativeTime(at: string, now = new Date()): string {
+/** `剛剛`、`5 分鐘前`、`2 小時前`、`昨天`、`3 天前`；超過 30 天顯示日期。英文：just now / 5m ago / 2h ago / yesterday / 3d ago。 */
+export function relativeTime(at: string, now = new Date(), lang: Lang = getLang()): string {
   const m = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})/.exec(at);
   if (!m) return at;
   const t = new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]);
   const mins = Math.floor((now.getTime() - t.getTime()) / 60000);
-  if (mins < 1) return "剛剛";
-  if (mins < 60) return `${mins} 分鐘前`;
-  if (mins < 24 * 60) return `${Math.floor(mins / 60)} 小時前`;
+  const en = lang === "en";
+  if (mins < 1) return en ? "just now" : "剛剛";
+  if (mins < 60) return en ? `${mins}m ago` : `${mins} 分鐘前`;
+  if (mins < 24 * 60) return en ? `${Math.floor(mins / 60)}h ago` : `${Math.floor(mins / 60)} 小時前`;
   const day = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
   const days = Math.round((day(now) - day(t)) / 86400000);
-  if (days <= 1) return "昨天";
-  if (days < 30) return `${days} 天前`;
+  if (days <= 1) return en ? "yesterday" : "昨天";
+  if (days < 30) return en ? `${days}d ago` : `${days} 天前`;
   return t.getFullYear() === now.getFullYear() ? `${t.getMonth() + 1}/${t.getDate()}` : `${t.getFullYear()}/${t.getMonth() + 1}/${t.getDate()}`;
 }

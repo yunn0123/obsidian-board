@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { appendComment, commentTime, latestComment, parseComments, relativeTime, replaceHead, splitAtComments, stripComments } from "./comments.js";
+import { appendComment, commentKey, commentTime, latestComment, parseComments, parseThread, relativeTime, reopenComments, replaceHead, resolveComments, splitAtComments, stripComments } from "./comments.js";
 
 const BODY = `照 [[design-001]] 切版。
 
@@ -81,4 +81,43 @@ test("splitAtComments / replaceHead：只改留言區塊之前的正文，留言
   assert.equal(replaceHead(body, ""), "## 留言\n\n- A · 2026-12-21 10:00 · hi\n");
   assert.equal(replaceHead("舊\n", "新"), "新\n");
   assert.equal(replaceHead("", ""), "");
+});
+
+test("留言已結束：resolveComments 加標記、parseThread 標出已結束、之後的新留言不受影響、reopen 移除", () => {
+  const base = "內文\n\n## 留言\n\n- A · 2026-12-21 10:00 · 一\n- B · 2026-12-21 11:00 · 二\n";
+  const r = resolveComments(base, { at: "2026-12-22 09:00", by: "小安" });
+  assert.equal(r, base + "%% 已結束 · 2026-12-22 09:00 · 小安 %%\n");
+  // 標記不算留言
+  assert.equal(parseComments(r).length, 2);
+  const more = appendComment(r, { author: "A", at: "2026-12-23 08:00", text: "三" });
+  assert.ok(more.endsWith("%% 已結束 · 2026-12-22 09:00 · 小安 %%\n- A · 2026-12-23 08:00 · 三\n"));
+  const th = parseThread(more);
+  assert.deepEqual(th.comments.map((c) => [c.text, c.resolved]), [["一", true], ["二", true], ["三", false]]);
+  assert.deepEqual(th.resolved, { at: "2026-12-22 09:00", by: "小安", count: 2 });
+  // 再標一次：以最後一個為準
+  const again = parseThread(resolveComments(more, { at: "2026-12-23 09:00", by: "Ben" }));
+  assert.equal(again.comments.every((c) => c.resolved), true);
+  assert.deepEqual(again.resolved, { at: "2026-12-23 09:00", by: "Ben", count: 3 });
+  // 重新開啟：刪最後一個標記
+  assert.equal(reopenComments(r), base);
+  assert.deepEqual(parseThread(base).resolved, null);
+  // 手寫英文 resolved、用 | 分隔也可以
+  const en = parseThread("## 留言\n- A · 2026-12-21 10:00 · x\n%% resolved | 2026-12-21 12:00 | Ben %%\n");
+  assert.deepEqual(en.resolved, { at: "2026-12-21 12:00", by: "Ben", count: 1 });
+  assert.throws(() => resolveComments("沒有留言", { at: "2026-12-22 09:00", by: "A" }), /沒有留言/);
+});
+
+test("commentKey：同一則穩定、內容不同就不同", () => {
+  const c = { author: "A", at: "2026-12-21 10:00", text: "hi" };
+  assert.equal(commentKey(c), commentKey({ ...c }));
+  assert.notEqual(commentKey(c), commentKey({ ...c, text: "hi!" }));
+});
+
+test("relativeTime 英文", () => {
+  const now = new Date(2026, 11, 23, 12, 0);
+  assert.equal(relativeTime("2026-12-23 11:59", now, "en"), "1m ago");
+  assert.equal(relativeTime("2026-12-23 09:00", now, "en"), "3h ago");
+  assert.equal(relativeTime("2026-12-22 09:00", now, "en"), "yesterday");
+  assert.equal(relativeTime("2026-12-20 09:00", now, "en"), "3d ago");
+  assert.equal(relativeTime("2026-12-23 12:00", now, "en"), "just now");
 });

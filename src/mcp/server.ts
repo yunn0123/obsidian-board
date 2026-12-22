@@ -8,7 +8,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { z } from "zod";
 import { Board, BoardError, LoadedCard } from "../core/board.js";
 import { STATUSES } from "../core/card.js";
-import { parseComments } from "../core/comments.js";
+import { cardJson } from "../core/output.js";
 
 export const DEFAULT_FOLDER = "便條板";
 
@@ -36,11 +36,7 @@ function summary(c: LoadedCard) {
   };
 }
 
-function full(c: LoadedCard) {
-  const { warnings, ...rest } = c;
-  const comments = parseComments(c.body);
-  return { ...rest, ...(comments.length ? { comments } : {}), ...(warnings.length ? { warnings } : {}) };
-}
+const full = cardJson;
 
 function ok(data: unknown) {
   return { content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }] };
@@ -219,6 +215,24 @@ export function createServer(boardDir: string): McpServer {
       },
     },
     wrap(async (a: { id: string; author: string; text: string }) => full(await board.addComment(a.id, a.author, a.text))),
+  );
+
+  server.registerTool(
+    "resolve_comments",
+    {
+      description:
+        "把便條紙目前所有留言標為「已結束」（例如討論結束了）：在留言區塊最後加一行 `%% 已結束 · YYYY-MM-DD HH:mm · 名字 %%`。" +
+        "之後新加的留言不受影響。get_card 的 comments 每則有 resolved 欄位，comments_resolved 記最後一次是誰、何時、幾則。" +
+        "reopen=true 則刪掉最後一個已結束標記（重新開啟）。",
+      inputSchema: {
+        id: z.string(),
+        by: z.string().optional().describe("標記的人，和 assignee / requester 寫法一致；reopen 時不用"),
+        reopen: z.boolean().optional(),
+      },
+    },
+    wrap(async (a: { id: string; by?: string; reopen?: boolean }) =>
+      full(a.reopen ? await board.reopenComments(a.id) : await board.resolveComments(a.id, a.by ?? "")),
+    ),
   );
 
   server.registerTool(

@@ -855,10 +855,7 @@ button.ob-cm-dep:hover { background: var(--background-modifier-hover); border-co
 .ob-comment-thumb { width: 72px; height: 54px; border-radius: var(--radius-s); border: 1px solid var(--background-modifier-border); }
 .ob-comment-thumb.ob-img-missing { width: auto; padding: 0 var(--size-4-2); }
 .ob-comment-form .ob-attach { flex: none; height: 32px; width: 32px; padding: 0; justify-content: center; }
-.ob-comment-input.is-dragover, .ob-cm-textarea.is-dragover {
-  border-color: var(--interactive-accent);
-  box-shadow: 0 0 0 2px hsla(var(--interactive-accent-hsl), 0.25);
-}
+.ob-comment-input.is-dragover, .ob-cm-textarea.is-dragover { border-color: var(--interactive-accent); }
 .ob-cm-body-label { display: flex; align-items: center; justify-content: space-between; }
 .ob-cm-body-label .ob-attach-text {
   height: 24px;
@@ -1088,7 +1085,7 @@ button.ob-cm-dep:hover { background: var(--background-modifier-hover); border-co
   color: var(--text-normal);
 }
 .ob-cm-title-input:hover { background: var(--background-modifier-hover); }
-.ob-cm-title-input:focus { background: var(--background-primary); border-color: var(--background-modifier-border-focus); box-shadow: 0 0 0 2px hsla(var(--interactive-accent-hsl), 0.15); }
+.ob-cm-title-input:focus { background: var(--background-primary); }
 .ob-cm-title-input.is-unnamed:not(:focus) { background: hsla(var(--interactive-accent-hsl), 0.08); }
 .ob-cm-ask-name {
   display: flex;
@@ -1149,7 +1146,7 @@ button.ob-cm-edit { margin-left: calc(-1 * var(--size-4-2)); }
   font-variant-numeric: tabular-nums;
 }
 .ob-cm-val input[type="date"].ob-cm-date:hover { background: var(--background-modifier-hover); }
-.ob-cm-val input[type="date"].ob-cm-date:focus { border-color: var(--background-modifier-border-focus); background: var(--background-primary); }
+.ob-cm-val input[type="date"].ob-cm-date:focus { background: var(--background-primary); }
 .ob-cm-val input[type="date"].ob-cm-date:invalid { color: var(--text-faint); }
 .ob-cm-val input[type="date"].ob-cm-date.ob-due-overdue { background: rgba(var(--color-red-rgb), 0.12); color: var(--color-red); }
 .ob-cm-val input[type="date"].ob-cm-date.ob-due-soon { color: var(--color-orange); }
@@ -1388,10 +1385,10 @@ button.ob-col-add svg { width: 14px; height: 14px; }
   flex-direction: column;
   gap: 6px;
   padding: var(--size-4-2);
-  border: 1px solid var(--background-modifier-border-focus);
+  border: 1px solid var(--interactive-accent);
   border-radius: var(--radius-m);
   background: var(--background-primary);
-  box-shadow: 0 0 0 3px hsla(var(--interactive-accent-hsl), 0.12);
+  box-shadow: none;
 }
 .ob-quick-add textarea {
   width: 100%;
@@ -1620,3 +1617,172 @@ button.ob-col-add svg { width: 14px; height: 14px; }
   .ob-gantt-side { flex: none; width: 100%; }
   .ob-gantt-labels { flex-basis: 140px; }
 }
+
+
+/* ================= 第二輪：輸入框、選單、留言狀態 ================= */
+
+/* ---------- 輸入框：平常沒有框線；聚焦時只有 1px 的 accent 框線，沒有光暈 ----------
+   涵蓋卡片就地編輯、彈出視窗、欄頂快速新增、依賴搜尋、選單內輸入、新增視窗 */
+.ob-board input[type="text"], .ob-board input[type="date"], .ob-board input[type="search"], .ob-board textarea,
+.ob-modal input[type="text"], .ob-modal input[type="date"], .ob-modal input[type="search"], .ob-modal textarea,
+.ob-deps-popover input, .ob-menu input, .ob-hidden-date {
+  border: 1px solid transparent;
+  box-shadow: none;
+  outline: none;
+}
+.ob-board input[type="text"]:focus, .ob-board input[type="date"]:focus, .ob-board input[type="search"]:focus, .ob-board textarea:focus,
+.ob-modal input[type="text"]:focus, .ob-modal input[type="date"]:focus, .ob-modal input[type="search"]:focus, .ob-modal textarea:focus,
+.ob-deps-popover input:focus, .ob-menu input:focus,
+.ob-modal input:focus-visible, .ob-modal textarea:focus-visible, .ob-board input:focus-visible, .ob-board textarea:focus-visible {
+  border-color: var(--interactive-accent);
+  box-shadow: none;
+  outline: none;
+}
+/* 框線不在輸入框本身、而在外層的：快速新增、依賴搜尋列 */
+.ob-board .ob-quick-add textarea, .ob-board .ob-quick-add textarea:focus,
+.ob-dep-adder-row input, .ob-dep-adder-row input:focus,
+.ob-menu-add input, .ob-menu-add input:focus { border-color: transparent; }
+.ob-dep-adder-row { border: 1px solid transparent; }
+.ob-dep-adder-row:focus-within { border-color: var(--interactive-accent); background: var(--background-primary); }
+/* 新增視窗、留言框這類一般輸入框：沒有框線，用淡底色讓人看得出是輸入框 */
+.ob-modal .setting-item-control input[type="text"], .ob-modal .setting-item-control input[type="date"],
+.ob-modal .search-input-container input, .ob-comment-input, .ob-cm-textarea {
+  background: var(--background-modifier-form-field, var(--background-secondary));
+}
+
+/* ---------- 自繪下拉選單 ---------- */
+.ob-menu {
+  position: fixed;
+  z-index: var(--layer-menu, 65);
+  min-width: 180px;
+  max-width: 280px;
+  max-height: 320px;
+  overflow-y: auto;
+  padding: 4px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-m);
+  background: var(--background-primary);
+  box-shadow: var(--shadow-s);
+  font-size: var(--font-ui-small);
+  animation: ob-menu-in 120ms ease-out;
+}
+@keyframes ob-menu-in { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .ob-menu { animation: none; } }
+.ob-menu-item {
+  display: flex;
+  align-items: center;
+  gap: var(--size-4-2);
+  min-height: 30px;
+  padding: 0 var(--size-4-2);
+  border-radius: var(--radius-s);
+  color: var(--text-normal);
+  cursor: pointer;
+  user-select: none;
+}
+.ob-menu-item.is-active { background: var(--background-modifier-hover); }
+.ob-menu-item.is-selected { font-weight: var(--font-semibold); }
+.ob-menu-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ob-menu-hint { color: var(--text-faint); font-size: var(--font-ui-smaller); }
+.ob-menu-check, .ob-menu-icon { display: inline-flex; color: var(--text-muted); }
+.ob-menu-check { color: var(--interactive-accent); }
+.ob-menu-check svg, .ob-menu-icon svg { width: 14px; height: 14px; }
+.ob-menu-item .ob-dot { margin: 0 4px; }
+.ob-menu-sep { height: 1px; margin: 4px 2px; background: var(--background-modifier-border); }
+.ob-menu-add, .ob-menu-clear { color: var(--text-muted); }
+.ob-menu-add.is-input { cursor: default; }
+.ob-menu-add input { flex: 1; min-width: 0; height: 26px; padding: 0 6px; background: var(--background-primary); border-radius: var(--radius-s); }
+.ob-menu-add.is-input { background: transparent; }
+.ob-menu-add.is-input:focus-within { box-shadow: inset 0 0 0 1px var(--interactive-accent); }
+.ob-menu-empty { padding: 6px var(--size-4-2); color: var(--text-faint); }
+.is-menu-open { background: var(--background-modifier-hover) !important; }
+
+/* 單選欄位按鈕（新增視窗） */
+button.ob-pick {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--size-4-2);
+  height: 30px;
+  min-width: 160px;
+  padding: 0 var(--size-4-2);
+  border-radius: var(--radius-s);
+  background: var(--background-modifier-form-field, var(--background-secondary));
+  box-shadow: none;
+  color: var(--text-normal);
+  font-size: var(--font-ui-small);
+  font-weight: var(--font-normal);
+}
+button.ob-pick:hover { background: var(--background-modifier-hover); }
+button.ob-pick.is-empty .ob-pick-label { color: var(--text-faint); }
+.ob-pick-label { flex: 1; text-align: left; }
+.ob-pick-caret { display: inline-flex; color: var(--text-faint); }
+.ob-pick-caret svg { width: 14px; height: 14px; }
+.ob-form .setting-item-control > button.ob-pick { flex: 0 0 auto; }
+
+/* ---------- 留言：未讀、已讀、已結束 ---------- */
+.ob-cm-comments-label { display: flex; align-items: center; gap: var(--size-4-2); }
+.ob-cm-comment-actions { margin-left: auto; display: flex; gap: 4px; }
+button.ob-text-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: var(--radius-s);
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+  font-weight: var(--font-normal);
+}
+button.ob-text-btn:hover { background: var(--background-modifier-hover); color: var(--text-normal); }
+button.ob-text-btn .ob-btn-icon svg { width: 13px; height: 13px; }
+.ob-cm-unread-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: hsla(var(--interactive-accent-hsl), 0.14);
+  color: var(--text-accent);
+  font-weight: var(--font-normal);
+}
+.ob-unread-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--interactive-accent);
+}
+.ob-comment.is-unread .ob-comment-author { color: var(--text-normal); }
+.ob-comment-read { margin-left: auto; opacity: 0; transition: opacity 120ms ease; }
+.ob-comment:hover .ob-comment-read, .ob-comment-read:focus-visible { opacity: 1; }
+.ob-comment-readmark { margin-left: auto; display: inline-flex; align-items: center; gap: 2px; color: var(--text-faint); font-size: var(--font-ui-smaller); }
+.ob-comment-readmark svg { width: 12px; height: 12px; }
+.ob-comment-head { align-items: center; }
+
+/* 已結束：灰字、可收合 */
+.ob-cm-resolved { display: flex; flex-direction: column; gap: var(--size-4-3); }
+.ob-cm-resolved > summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  list-style: none;
+  padding: 4px 6px;
+  border-radius: var(--radius-s);
+  color: var(--text-faint);
+  font-size: var(--font-ui-smaller);
+  cursor: pointer;
+}
+.ob-cm-resolved > summary::-webkit-details-marker { display: none; }
+.ob-cm-resolved > summary:hover { background: var(--background-modifier-hover); color: var(--text-muted); }
+.ob-cm-resolved[open] > summary .ob-done-chevron { transform: rotate(90deg); }
+.ob-resolved-icon { color: var(--color-green); }
+.ob-cm-resolved-by { margin-left: auto; }
+.ob-cm-resolved > summary .ob-text-btn { margin-left: 4px; }
+.ob-comment.is-resolved .ob-comment-author,
+.ob-comment.is-resolved .ob-comment-text { color: var(--text-faint); }
+.ob-comment.is-resolved .ob-avatar { opacity: 0.55; }
+.ob-comment.is-resolved .ob-comment-thumbs { opacity: 0.6; }
+.ob-last-comment.is-resolved .ob-lc-text { color: var(--text-faint); }
+.ob-last-comment.is-resolved .ob-avatar { opacity: 0.55; }
+.ob-last-comment .ob-unread-dot { margin-right: -2px; }

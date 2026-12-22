@@ -6,6 +6,7 @@
 // Obsidian 關著時的變更：下次啟動時整板比對，合併成一則摘要。
 import { MarkdownView, Notice, TFile } from "obsidian";
 import { CardChange, CardState, ChangeKind, diffBoard, hash } from "../core/changes";
+import { t } from "../core/i18n";
 import { stripImageEmbeds } from "../core/images";
 import type BoardPlugin from "./main";
 
@@ -36,29 +37,45 @@ export const NOTIFY_DEFAULTS: NotifySettings = {
 };
 
 export const KIND_LABEL: Record<ChangeKind, string> = {
-  created: "新增便條紙",
-  status: "改狀態",
-  comment: "留言",
-  assigned: "指派給我",
-  edited: "其他編輯",
+  get created() {
+    return t("kind.created");
+  },
+  get status() {
+    return t("kind.status");
+  },
+  get comment() {
+    return t("kind.comment");
+  },
+  get assigned() {
+    return t("kind.assigned");
+  },
+  get edited() {
+    return t("kind.edited");
+  },
 };
+
+/** 舊通知存的是中文狀態名；換成目前語言。 */
+function localStatus(label: string): string {
+  const s = (["todo", "doing", "done"] as const).find((k) => t(`status.${k}`, undefined, "zh") === label || t(`status.${k}`, undefined, "en") === label);
+  return s ? t(`status.${s}`) : label;
+}
 
 const MAX_KEEP = 100;
 
 /** 「Ben 留言」「Ben 把狀態改成 完成」… */
 export function describe(n: CardChange): { who: string; what: string } {
-  const who = n.actor ?? "對方";
+  const who = n.actor ?? t("notify.someone");
   switch (n.kind) {
     case "created":
-      return { who, what: n.toMe ? "新增了便條紙並指派給你" : "新增了便條紙" };
+      return { who, what: n.toMe ? t("notify.createdToMe") : t("notify.created") };
     case "status":
-      return { who, what: `把狀態改成「${n.detail.split(" → ").pop()}」` };
+      return { who, what: t("notify.statusTo", { status: localStatus(n.detail.split(" → ").pop() ?? "") }) };
     case "comment":
-      return { who, what: "留言" };
+      return { who, what: t("notify.commented") };
     case "assigned":
-      return { who, what: "把便條紙指派給你" };
+      return { who, what: t("notify.assigned") };
     default:
-      return { who, what: n.detail || "編輯了便條紙" };
+      return { who, what: n.detail || t("notify.edited") };
   }
 }
 
@@ -185,7 +202,7 @@ export class Notifier {
       head.createSpan({ cls: "ob-notice-who", text: who });
       head.createSpan({ text: what });
       box.createDiv({ cls: "ob-notice-card", text: `${x.cardId} ${x.title}` });
-      if (x.kind === "comment" && x.detail) box.createDiv({ cls: "ob-notice-detail", text: stripImageEmbeds(x.detail) || "（圖片）" });
+      if (x.kind === "comment" && x.detail) box.createDiv({ cls: "ob-notice-detail", text: stripImageEmbeds(x.detail) || t("common.image") });
     });
     const notice = new Notice(frag, 8000);
     notice.messageEl.addClass("ob-notice-wrap");
@@ -199,8 +216,8 @@ export class Notifier {
     const parts = [...count].map(([k, n]) => `${KIND_LABEL[k]} ${n}`);
     const frag = createFragment((f) => {
       const box = f.createDiv("ob-notice");
-      box.createDiv({ cls: "ob-notice-head ob-notice-who", text: `便條板有 ${list.length} 則更新` });
-      box.createDiv({ cls: "ob-notice-detail", text: `${parts.join("、")}。點這裡或鈴鐺查看。` });
+      box.createDiv({ cls: "ob-notice-head ob-notice-who", text: t("notify.summaryHead", { n: list.length }) });
+      box.createDiv({ cls: "ob-notice-detail", text: t("notify.summaryBody", { parts: parts.join(t("common.listSep")) }) });
     });
     const notice = new Notice(frag, 10000);
     notice.messageEl.addClass("ob-notice-wrap");
@@ -233,7 +250,7 @@ export class Notifier {
     const card = snap.byId.get(x.cardId);
     await this.markRead((n) => n.id === id);
     if (card) this.plugin.openCard(card.file);
-    else new Notice(`找不到便條紙 ${x.cardId}（可能已刪除或改名）`);
+    else new Notice(t("notify.cardGone", { id: x.cardId }));
   }
 
   /** 開某張卡時，它的通知都算已讀。 */

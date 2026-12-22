@@ -1,5 +1,6 @@
 // 通知用：記住每張便條紙「上次看過」的精簡狀態，比對前後找出是哪種變化。
 // 純函式，plugin 與測試共用。
+import { t } from "./i18n.js";
 import type { Card, Status } from "./card.js";
 import { parseComments, stripComments } from "./comments.js";
 
@@ -46,7 +47,7 @@ export function cardState(c: Pick<Card, "title" | "status" | "assignee" | "reque
   };
 }
 
-const STATUS_LABEL: Record<Status, string> = { todo: "待辦", doing: "進行中", done: "完成" };
+const statusLabel = (s: Status) => t(`status.${s}`);
 
 /**
  * 比對一張卡前後的狀態。prev 為 undefined 表示新卡。
@@ -63,13 +64,13 @@ export function diffCard(
   const base = { cardId: card.id, title: card.title, toMe };
   if (!prev) {
     const by = card.requester && card.requester !== meName ? card.requester : null;
-    return [{ ...base, kind: "created", actor: by, detail: toMe ? "指派給你" : "" }];
+    return [{ ...base, kind: "created", actor: by, detail: toMe ? t("notify.assignedDetail") : "" }];
   }
   const out: CardChange[] = [];
   if (prev.status !== next.status) {
-    out.push({ ...base, kind: "status", actor: null, detail: `${STATUS_LABEL[prev.status]} → ${STATUS_LABEL[next.status]}` });
+    out.push({ ...base, kind: "status", actor: null, detail: `${statusLabel(prev.status)} → ${statusLabel(next.status)}` });
   }
-  if (toMe && prev.assignee !== next.assignee) out.push({ ...base, kind: "assigned", actor: null, detail: "指派給你" });
+  if (toMe && prev.assignee !== next.assignee) out.push({ ...base, kind: "assigned", actor: null, detail: t("notify.assignedDetail") });
   const seen = new Set(prev.comments);
   for (const m of parseComments(card.body)) {
     if (seen.has(hash(`${m.author}|${m.at}|${m.text}`)) || m.author === meName) continue;
@@ -77,7 +78,7 @@ export function diffCard(
   }
   const assigneeAway = prev.assignee !== next.assignee && !toMe;
   if (!out.length && (prev.title !== next.title || prev.rest !== next.rest || assigneeAway)) {
-    out.push({ ...base, kind: "edited", actor: null, detail: prev.title !== next.title ? `標題改成「${next.title}」` : "" });
+    out.push({ ...base, kind: "edited", actor: null, detail: prev.title !== next.title ? t("notify.titleChanged", { title: next.title }) : "" });
   }
   return out;
 }

@@ -16,7 +16,9 @@ A shared sticky-note project board for Obsidian, built for two people working on
 - **Dependencies.** `depends_on` links between cards, with cycle detection, missing-card warnings and a hover popover listing each dependency and whether it is done. You can move the pointer into the popover, click a dependency to open it, remove one with ×, or search to add one.
 - **Card popup.** Every field is editable as soon as the popup opens: title, type, status, assignee, requester, start and due dates, dependencies, and the body (click it to edit; it saves when you leave the box or press Cmd/Ctrl+Enter). Clicking a dependency jumps to that card, with a back button to return. A card without a name asks for one first. Only changed fields are written, and a body save is refused if someone else changed the body while you were editing.
 - **Status buttons.** Todo / In progress / Done. Marking a card done fills `done_at`; reopening it clears it.
-- **Comments.** Each card's comments are shown oldest first in the popup, and the latest one also appears on the card itself. New comments are appended to a `## 留言` section at the end of the note, so a teammate's concurrent edit is never overwritten.
+- **Comments.** Each card's comments are shown oldest first in the popup, and the latest one also appears on the card itself. New comments are appended to a `## 留言` section at the end of the note, so a teammate's concurrent edit is never overwritten. Mark a comment as read (your own read state, kept on your computer), or **resolve** the whole thread: comments so far turn grey and collapse, new ones show normally. The resolved marker is written into the note (`%% 已結束 · time · name %%`), so your teammate sees it too.
+- **Pick, don't type.** Assignee, requester and type are chosen from a menu of known people (you, everyone on the board, and anyone in presence) or existing types, with "Add…" for a new one.
+- **English and Traditional Chinese.** The interface follows Obsidian's language: Chinese shows Traditional Chinese, anything else shows English. Dates and sorting follow the language too.
 - **Images.** Paste, drag or attach images in comments and in the card body. Files are saved with Obsidian's attachment settings. Cards show a thumbnail of the first image, and images open in a lightbox (← / → to switch, Esc to close). Images that have not synced yet show a placeholder that is replaced automatically when the file arrives.
 - **Notifications.** When your teammate creates a card, changes a status, comments or assigns a card to you, a bell in the toolbar shows an unread count and a notice pops up. Optional desktop notifications are available. Changes made while Obsidian was closed are summarised the next time you open it.
 - **Presence.** See who is online and which card they are looking at.
@@ -32,6 +34,9 @@ A shared sticky-note project board for Obsidian, built for two people working on
 | Editing the body in the popup | ![](docs/screenshots/body-edit-light.png) | ![](docs/screenshots/body-edit-dark.png) |
 | Gantt chart | ![](docs/screenshots/gantt-light.png) | ![](docs/screenshots/gantt-dark.png) |
 | Drag to another type | ![](docs/screenshots/drag-drop-target-light.png) | ![](docs/screenshots/drag-drop-target-dark.png) |
+| English interface | ![](docs/screenshots/board-en-light.png) | ![](docs/screenshots/board-en-dark.png) |
+| Pick from a menu | ![](docs/screenshots/menu-assignee-en-light.png) | ![](docs/screenshots/menu-assignee-en-dark.png) |
+| Resolved comments | ![](docs/screenshots/comments-resolved-en-light.png) | ![](docs/screenshots/comments-resolved-en-dark.png) |
 | Quick add in a column | ![](docs/screenshots/quick-add-light.png) | ![](docs/screenshots/quick-add-dark.png) |
 | New card | ![](docs/screenshots/create-modal-light.png) | ![](docs/screenshots/create-modal-dark.png) |
 | Dependency popover | ![](docs/screenshots/deps-popover-waiting-light-crop.png) | ![](docs/screenshots/deps-popover-waiting-dark-crop.png) |
@@ -152,7 +157,7 @@ Ways to point the server at the board (the first one found wins):
 | Board folder directly | `--board /path/MyVault/便條板` | `BOARD_DIR` |
 | Vault + folder name (default `便條板`) | `--vault /path/MyVault [--folder 便條板]` | `BOARD_VAULT` (+ `BOARD_FOLDER`) |
 
-Tools: `list_types`, `list_cards`, `get_card`, `create_card`, `edit_card`, `move_card`, `finish_card`, `add_comment`, `next_cards`. `move_card` moves a card to another type and renumbers it the same way dragging does. You can ask your agent things like "What can I (A) work on next on the board?" or "dev-001 is done, the PR is #12".
+Tools: `list_types`, `list_cards`, `get_card`, `create_card`, `edit_card`, `move_card`, `finish_card`, `add_comment`, `resolve_comments`, `next_cards`. `move_card` moves a card to another type and renumbers it the same way dragging does. You can ask your agent things like "What can I (A) work on next on the board?" or "dev-001 is done, the PR is #12".
 
 ## Limitations
 
@@ -188,7 +193,7 @@ Project layout: `src/core/` is shared parsing, dependency graph and rules; `src/
 
 Sticky Board（便條板）是給兩人共用的 Obsidian 便條紙專案進度板。每張便條紙就是一個 Markdown 檔（YAML frontmatter），沒有 plugin 也能讀寫；另附一個 MCP server，讓 Claude Code / Codex 也能讀寫便條板。
 
-- **功能**：依類型分欄（欄頂直接輸入名稱新增、拖曳把手換類型並自動重新編號 id）、依賴排序與循環偵測、「可以先做」清單、甘特圖、卡片上每個資訊點了就地編輯、彈出視窗打開即可編輯、狀態按鈕、留言、圖片（貼上／拖曳／縮圖／lightbox）、通知（鈴鐺、Obsidian 通知、桌面通知、離線摘要）、誰在線上／在看哪張。
+- **功能**：介面中英雙語（跟著 Obsidian 語言）、負責人／提出人／類型用選單點選、留言可標已讀與整串「已結束」、依類型分欄（欄頂直接輸入名稱新增、拖曳把手換類型並自動重新編號 id）、依賴排序與循環偵測、「可以先做」清單、甘特圖、卡片上每個資訊點了就地編輯、彈出視窗打開即可編輯、狀態按鈕、留言、圖片（貼上／拖曳／縮圖／lightbox）、通知（鈴鐺、Obsidian 通知、桌面通知、離線摘要）、誰在線上／在看哪張。
 - **安裝**：上架後從「設定 → 第三方外掛 → 瀏覽」搜尋 Sticky Board；或手動把 `main.js`、`manifest.json`、`styles.css` 放進 `<vault>/.obsidian/plugins/sticky-board/`。開發時可用 `npm run build && npm run install-plugin -- --vault "/絕對路徑/MyVault"`。
 - **設定**：便條板資料夾（要和 Relay 共享的資料夾一致）、我的名字（兩台要填不同名字）、卡片縮圖、通知種類、頭像。通知、已讀與頭像只存在各自電腦的 plugin 設定（data.json），不寫進便條紙。
 - **搭配 Relay**：plugin 不負責同步。用 [Relay](https://relay.md) 共享便條板資料夾，兩邊設定同一個資料夾即可；資料夾內有檔案變動畫面會自動更新。要讓對方看到圖片，附件要存在共享資料夾裡面，且 Relay 方案要支援附件同步。

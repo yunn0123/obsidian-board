@@ -2,7 +2,8 @@
 // 寫檔一律走 store.update（vault.process），只寫有改的欄位，內文被別人改過就拒絕，避免和 Relay 同步互蓋。
 import { App, Component, EventRef, Keymap, MarkdownRenderer, Modal, Notice, setIcon, setTooltip, TFile } from "obsidian";
 import { parseCard, STATUSES } from "../core/card";
-import { parseComments, relativeTime, replaceHead, splitAtComments, stripComments } from "../core/comments";
+import { Comment, parseThread, relativeTime, replaceHead, splitAtComments, stripComments } from "../core/comments";
+import { t } from "../core/i18n";
 import { addDep, CardHistory, removeDep } from "../core/deps";
 import { extractImages, isImagePath, stripImageEmbeds } from "../core/images";
 import { acceptImages, Lightbox, pickImages, renderMissing, renderThumb, resolveImage } from "./images";
@@ -26,6 +27,8 @@ export class CardModal extends Modal {
   private refs: EventRef[] = [];
   /** 留言輸入框的草稿：對方同步進來導致重畫時保留 */
   private commentDraft = "";
+  /** 已結束的留言群組是否展開（重畫時保留） */
+  private resolvedOpen = false;
   private sendingComment = false;
   private focusComment = false;
   /** 第一次打開沒有名稱的便條紙：標題輸入框自動聚焦 */
@@ -54,7 +57,7 @@ export class CardModal extends Modal {
       }),
       v.on("delete", (f) => {
         if (f === this.file) {
-          new Notice("這張便條紙已被刪除");
+          new Notice(t("modal.deleted"));
           this.forceClose();
         }
       }),
@@ -145,8 +148,8 @@ export class CardModal extends Modal {
     this.staleEl = null;
     const c = this.card;
     if (!c || !this.snap) {
-      this.setTitle("找不到便條紙");
-      el.createDiv({ cls: "ob-empty", text: `${this.file.path} 不在便條板資料夾裡。` });
+      this.setTitle(t("modal.notFound"));
+      el.createDiv({ cls: "ob-empty", text: t("modal.notInBoard", { path: this.file.path }) });
       return;
     }
     this.modalEl.className = this.modalEl.className.replace(/\bob-color-\w+/g, "").trim();
@@ -163,7 +166,7 @@ export class CardModal extends Modal {
     const unnamed = c.title === c.id || !c.title.trim();
     const input = this.titleEl.createEl("textarea", {
       cls: ["ob-cm-title-input", unnamed ? "is-unnamed" : ""].filter(Boolean),
-      attr: { rows: "1", placeholder: "為這張便條紙命名…", "aria-label": "標題", spellcheck: "false" },
+      attr: { rows: "1", placeholder: t("modal.titlePlaceholder"), "aria-label": t("modal.titleLabel"), spellcheck: "false" },
     });
     input.value = unnamed ? "" : c.title;
     const fit = () => {
@@ -205,25 +208,25 @@ export class CardModal extends Modal {
     if (c.title === c.id || !c.title.trim()) {
       const ask = el.createDiv("ob-cm-ask-name");
       setIcon(ask.createSpan("ob-field-icon"), "pencil");
-      ask.createSpan({ text: "這張便條紙還沒有名稱，先在上面輸入名稱（Enter 儲存）" });
+      ask.createSpan({ text: t("modal.askName") });
       ask.onclick = () => titleInput.focus();
     }
-    this.staleEl = el.createDiv({ cls: "ob-cm-stale", text: "內文剛在別處被更新了。你的修改存檔時會被拒絕，請先複製你的修改。" });
+    this.staleEl = el.createDiv({ cls: "ob-cm-stale", text: t("modal.stale") });
     this.staleEl.hide();
 
     const top = el.createDiv("ob-cm-top");
     const prev = this.history.previous;
     if (prev) {
-      const b = top.createEl("button", { cls: "ob-cm-back", attr: { "aria-label": "返回上一張" } });
+      const b = top.createEl("button", { cls: "ob-cm-back", attr: { "aria-label": t("modal.back") } });
       setIcon(b.createSpan("ob-btn-icon"), "arrow-left");
-      b.createSpan({ text: snap.cards.find((x) => x.file === prev)?.id ?? "返回" });
+      b.createSpan({ text: snap.cards.find((x) => x.file === prev)?.id ?? t("modal.backShort") });
       b.onclick = () => void this.back();
     }
     top.createSpan({ cls: "ob-id", text: c.id });
-    const tt = top.createEl("button", { cls: "ob-cm-type ob-editable", attr: { "aria-label": "換類型（會依新類型重新編號）" } });
+    const tt = top.createEl("button", { cls: "ob-cm-type ob-editable", attr: { "aria-label": t("card.changeType") } });
     typeTag(tt, c.folder, typeColor(c.folder, snap.types));
     setIcon(tt.createSpan("ob-field-icon ob-caret"), "chevron-down");
-    tt.onclick = (evt) => typeMenu(evt, snap, c.folder, (t) => void moveCard(this.plugin, c, t));
+    tt.onclick = (evt) => typeMenu(evt, this.plugin, snap, c.folder, (ty) => void moveCard(this.plugin, c, ty));
     const btns = top.createDiv("ob-status-btns ob-cm-status");
     for (const s of STATUSES) {
       const b = btns.createEl("button", { text: STATUS_LABEL[s], cls: c.status === s ? `is-active ob-s-${s}` : `ob-s-${s}` });
@@ -245,7 +248,7 @@ export class CardModal extends Modal {
       const name = c[field];
       const b = v.createEl("button", { cls: "ob-cm-edit ob-person" });
       this.plugin.avatar(b, name, { size: "s", tooltip: "" });
-      b.createSpan({ cls: name ? "" : "ob-placeholder", text: name ?? "未指定" });
+      b.createSpan({ cls: name ? "" : "ob-placeholder", text: name ?? t("modal.notSet") });
       b.onclick = (evt) => personMenu(evt, this.plugin, snap, name, (n) => void savePatch(this.plugin, c, { [field]: n }));
     };
     const date = (icon: string, label: string, field: "start" | "due") => {
@@ -258,26 +261,26 @@ export class CardModal extends Modal {
         const st = c.status === "done" ? "ok" : dueState(value, todayLocal());
         if (st === "overdue" || st === "soon") {
           input.addClass(`ob-due-${st}`);
-          v.createSpan({ cls: `ob-due-note ob-due-${st}`, text: st === "overdue" ? "已過期" : "快到期" });
+          v.createSpan({ cls: `ob-due-note ob-due-${st}`, text: st === "overdue" ? t("modal.overdue") : t("modal.dueSoon") });
         }
       }
       input.onchange = () => {
         const next = input.value || null;
         if (next === value) return;
-        if (field === "start" && next && c.due && next > c.due) new Notice("開始日在截止日之後");
+        if (field === "start" && next && c.due && next > c.due) new Notice(t("modal.startAfterDue"));
         void savePatch(this.plugin, c, { [field]: next });
       };
     };
-    person("user", "負責人", "assignee");
-    person("message-square", "提出人", "requester");
-    date("calendar-plus", "開始日", "start");
-    date("calendar", "截止日", "due");
+    person("user", t("field.assignee"), "assignee");
+    person("message-square", t("field.requester"), "requester");
+    date("calendar-plus", t("field.start"), "start");
+    date("calendar", t("field.due"), "due");
     if (c.done_at) {
-      const v = prop("check", "完成於");
+      const v = prop("check", t("field.doneAt"));
       v.createSpan({ cls: "ob-cm-static", text: c.done_at.replace("T", " ").slice(0, 16) });
     }
 
-    const deps = prop("git-merge", "依賴");
+    const deps = prop("git-merge", t("field.deps"));
     deps.addClass("ob-cm-deps");
     for (const id of c.depends_on) {
       const d = snap.byId.get(id);
@@ -285,26 +288,26 @@ export class CardModal extends Modal {
         cls: ["ob-cm-dep", d ? `ob-color-${typeColor(d.folder, snap.types)}` : "is-missing", d?.status === "done" ? "is-done" : ""].filter(Boolean),
       });
       // 點晶片本體：跳到那張（可按左上「返回」回來）；只有按 × 才會移除依賴
-      const open = chip.createEl(d ? "button" : "span", { cls: "ob-cm-dep-open", attr: d ? { "aria-label": `開啟 ${id}` } : {} });
+      const open = chip.createEl(d ? "button" : "span", { cls: "ob-cm-dep-open", attr: d ? { "aria-label": t("deps.open", { id }) } : {} });
       open.createSpan("ob-dot");
       open.createSpan({ cls: "ob-id", text: id });
-      open.createSpan({ cls: "ob-cm-dep-title", text: d ? d.title : "不存在" });
+      open.createSpan({ cls: "ob-cm-dep-title", text: d ? d.title : t("common.missing") });
       if (d) {
         statusPill(open, d.status);
         open.onclick = () => void this.show(d.file);
       }
-      const rm = chip.createEl("button", { cls: "ob-cm-dep-remove", attr: { "aria-label": `移除依賴 ${id}` } });
+      const rm = chip.createEl("button", { cls: "ob-cm-dep-remove", attr: { "aria-label": t("deps.remove", { id }) } });
       setIcon(rm, "x");
       rm.onclick = () => void saveDeps(this.plugin, c, snap, removeDep(c.depends_on, id));
     }
-    depAdder(deps, snap, c, (id) => void saveDeps(this.plugin, c, snap, addDep(c.depends_on, id)), c.depends_on.length ? "新增依賴…" : "搜尋 id / 標題來新增依賴…");
+    depAdder(deps, snap, c, (id) => void saveDeps(this.plugin, c, snap, addDep(c.depends_on, id)), c.depends_on.length ? t("deps.addPlaceholder") : t("deps.searchPlaceholder"));
 
     const blocked = snap.plan.blocked.find((b) => b.id === c.id);
     if (blocked) {
       const parts: string[] = [];
-      if (blocked.waiting_on.length) parts.push(`等待：${blocked.waiting_on.join("、")}`);
-      if (blocked.missing.length) parts.push(`缺少：${blocked.missing.join("、")}`);
-      if (blocked.in_cycle) parts.push("循環依賴");
+      if (blocked.waiting_on.length) parts.push(t("deps.waiting", { ids: blocked.waiting_on.join(t("common.listSep")) }));
+      if (blocked.missing.length) parts.push(t("deps.missing", { ids: blocked.missing.join(t("common.listSep")) }));
+      if (blocked.in_cycle) parts.push(t("deps.cycle"));
       const w = el.createDiv("ob-waiting ob-cm-waiting");
       setIcon(w.createSpan("ob-field-icon"), blocked.in_cycle || blocked.missing.length ? "alert-triangle" : "lock");
       w.createSpan({ text: parts.join("　") });
@@ -314,23 +317,23 @@ export class CardModal extends Modal {
     this.renderComments(el, c);
 
     const foot = el.createDiv("ob-cm-foot ob-cm-foot-row");
-    foot.createSpan({ cls: "ob-cm-hint", text: "所有欄位都可直接修改，改完自動儲存" });
+    foot.createSpan({ cls: "ob-cm-hint", text: t("modal.autosave") });
     const src = foot.createEl("button");
     setIcon(src.createSpan("ob-btn-icon"), "file-text");
-    src.createSpan({ text: "開啟原始筆記" });
+    src.createSpan({ text: t("modal.openSource") });
     src.onclick = () => this.openSource();
   }
 
   /** 內文：平常顯示渲染後的 Markdown，點一下變成編輯框；離開編輯框或 Cmd/Ctrl+Enter 自動儲存，Esc 取消。 */
   private renderBody(el: HTMLElement, c: BoardCard) {
     const label = el.createDiv({ cls: "ob-cm-label ob-cm-body-label" });
-    label.createSpan({ text: "內文" });
+    label.createSpan({ text: t("modal.body") });
     const mainBody = stripComments(c.body);
     if (this.bodyEdit) {
       const attach = label.createEl("button", { cls: "ob-attach-text" });
       setIcon(attach.createSpan("ob-btn-icon"), "image-plus");
-      attach.createSpan({ text: "附加圖片" });
-      const ta = el.createEl("textarea", { cls: "ob-cm-textarea", attr: { placeholder: "Markdown；可以直接貼上或拖曳圖片" } });
+      attach.createSpan({ text: t("modal.attachImage") });
+      const ta = el.createEl("textarea", { cls: "ob-cm-textarea", attr: { placeholder: t("modal.bodyPlaceholder") } });
       ta.value = this.bodyEdit.value;
       ta.oninput = () => this.bodyEdit && (this.bodyEdit.value = ta.value);
       const { insertFiles } = acceptImages(this.app, ta, () => this.file.path, (v) => this.bodyEdit && (this.bodyEdit.value = v), "\n", (b) => (this.savingImages += b ? 1 : -1));
@@ -349,7 +352,7 @@ export class CardModal extends Modal {
           // 附加圖片的檔案選擇器開著時也會失焦：只在焦點真的離開 modal 內文時存
           if (this.bodyEdit && ta.ownerDocument.activeElement !== ta && !this.savingImages) void this.saveBody();
         }, 150);
-      const hint = el.createDiv({ cls: "ob-cm-body-hint", text: "離開編輯框自動儲存 · Cmd/Ctrl+Enter 儲存 · Esc 取消" });
+      const hint = el.createDiv({ cls: "ob-cm-body-hint", text: t("modal.bodyHint") });
       hint.setAttr("aria-hidden", "true");
       window.setTimeout(() => {
         ta.focus();
@@ -357,11 +360,11 @@ export class CardModal extends Modal {
       }, 0);
       return;
     }
-    const body = el.createDiv({ cls: "ob-cm-body markdown-rendered ob-editable-body", attr: { title: "點一下編輯內文" } });
+    const body = el.createDiv({ cls: "ob-cm-body markdown-rendered ob-editable-body", attr: { title: t("modal.editBody") } });
     if (mainBody.trim()) {
       void MarkdownRenderer.render(this.app, mainBody, body, this.file.path, this.renderComp);
       this.wireBodyImages(body, mainBody);
-    } else body.createDiv({ cls: "ob-empty", text: "點這裡寫內文…" });
+    } else body.createDiv({ cls: "ob-empty", text: t("modal.emptyBody") });
     body.addEventListener("click", (evt) => {
       const t = evt.target as HTMLElement;
       // 內文裡的 [[連結]]：開在新分頁並關掉 modal
@@ -401,7 +404,7 @@ export class CardModal extends Modal {
       await this.reload();
       return true;
     } catch (err) {
-      new Notice(`內文儲存失敗：${errMsg(err)}`);
+      new Notice(t("modal.bodySaveFailed", { msg: errMsg(err) }));
       this.staleEl?.show();
       return false;
     }
@@ -470,43 +473,73 @@ export class CardModal extends Modal {
 
   /** 留言舊→新（和檔案順序一樣，像聊天室：最新的在最下面、緊貼輸入框）。 */
   private renderComments(el: HTMLElement, c: BoardCard) {
-    const comments = parseComments(c.body);
+    const thread = parseThread(c.body);
+    const comments = thread.comments;
+    const me = this.plugin.settings.myName.trim();
+    // 未讀：別人寫的、還沒結束、我還沒標已讀的
+    const unread = comments.filter((m) => !m.resolved && m.author !== me && !this.plugin.isCommentRead(c.id, m));
+
     const label = el.createDiv({ cls: "ob-cm-label ob-cm-comments-label" });
-    label.createSpan({ text: "留言" });
+    label.createSpan({ text: t("comments.title") });
     if (comments.length) label.createSpan({ cls: "ob-col-count", text: `${comments.length}` });
-    const list = el.createDiv("ob-cm-comments");
-    if (!comments.length) list.createDiv({ cls: "ob-empty", text: "還沒有留言" });
-    for (const m of comments) {
-      const row = list.createDiv("ob-comment");
-      this.plugin.avatar(row, m.author, { size: "m", tooltip: "" });
-      const bubble = row.createDiv("ob-comment-main");
-      const head = bubble.createDiv("ob-comment-head");
-      head.createSpan({ cls: "ob-comment-author", text: m.author });
-      const t = head.createSpan({ cls: "ob-comment-time", text: relativeTime(m.at) });
-      setTooltip(t, m.at, { delay: 300 });
-      const text = stripImageEmbeds(m.text);
-      if (text) bubble.createDiv({ cls: "ob-comment-text", text });
-      const imgs = extractImages(m.text);
-      if (imgs.length) {
-        const strip = bubble.createDiv("ob-comment-thumbs");
-        for (const l of imgs) renderThumb(strip, this.app, l, this.file.path, "ob-comment-thumb", () => this.openLightbox(l));
-      }
+    if (unread.length) label.createSpan({ cls: "ob-cm-unread-pill", text: t("comments.unread", { n: unread.length }) });
+    const actions = label.createDiv("ob-cm-comment-actions");
+    if (unread.length) {
+      const b = actions.createEl("button", { cls: "ob-text-btn" });
+      setIcon(b.createSpan("ob-btn-icon"), "check-check");
+      b.createSpan({ text: t("comments.markAllRead") });
+      b.onclick = () => void this.plugin.markCommentsRead(c.id, unread).then(() => this.render());
+    }
+    const openCount = comments.filter((m) => !m.resolved).length;
+    if (openCount && me) {
+      const b = actions.createEl("button", { cls: "ob-text-btn" });
+      setIcon(b.createSpan("ob-btn-icon"), "circle-check");
+      b.createSpan({ text: t("comments.resolve") });
+      setTooltip(b, t("comments.resolveTip"), { delay: 300 });
+      b.onclick = () => void this.updateThread("resolve");
     }
 
-    const me = this.plugin.settings.myName.trim();
+    const list = el.createDiv("ob-cm-comments");
+    if (!comments.length) list.createDiv({ cls: "ob-empty", text: t("comments.none") });
+    const resolved = comments.filter((m) => m.resolved);
+    if (resolved.length) {
+      // 已結束的留言：灰字、預設收合
+      const group = list.createEl("details", { cls: "ob-cm-resolved" });
+      if (this.resolvedOpen) group.open = true;
+      group.ontoggle = () => (this.resolvedOpen = group.open);
+      const sum = group.createEl("summary");
+      setIcon(sum.createSpan("ob-done-chevron"), "chevron-right");
+      setIcon(sum.createSpan("ob-field-icon ob-resolved-icon"), "circle-check");
+      sum.createSpan({ text: t("comments.resolvedGroup", { n: resolved.length }) });
+      const r = thread.resolved;
+      if (r) {
+        const by = sum.createSpan({ cls: "ob-cm-resolved-by", text: t("comments.resolvedBy", { by: r.by || "?", when: relativeTime(r.at) }) });
+        setTooltip(by, r.at, { delay: 300 });
+        if (!comments.some((m) => !m.resolved) && me) {
+          const reopen = sum.createEl("button", { cls: "ob-text-btn", text: t("comments.reopen") });
+          reopen.onclick = (e) => {
+            e.preventDefault();
+            void this.updateThread("reopen");
+          };
+        }
+      }
+      for (const m of resolved) this.renderComment(group, c, m, me, false);
+    }
+    for (const m of comments.filter((x) => !x.resolved)) this.renderComment(list, c, m, me, unread.includes(m));
+
     const form = el.createDiv("ob-comment-form");
     this.plugin.avatar(form, me || null, { size: "m", tooltip: me });
     const input = form.createEl("input", {
       type: "text",
       cls: "ob-comment-input",
-      attr: { placeholder: me ? "寫留言…（Enter 送出）" : "先到 plugin 設定填「我的名字」才能留言" },
+      attr: { placeholder: me ? t("comments.placeholder") : t("comments.needName") },
     });
     input.disabled = !me;
     input.value = this.commentDraft;
-    const attach = form.createEl("button", { cls: "clickable-icon ob-attach", attr: { "aria-label": "附加圖片（也可以貼上或拖曳）" } });
+    const attach = form.createEl("button", { cls: "clickable-icon ob-attach", attr: { "aria-label": t("comments.attach") } });
     setIcon(attach, "image-plus");
     attach.disabled = !me;
-    const send = form.createEl("button", { cls: "mod-cta", text: "送出" });
+    const send = form.createEl("button", { cls: "mod-cta", text: t("comments.send") });
     const sync = () => (send.disabled = !me || !input.value.trim() || this.sendingComment);
     input.oninput = () => {
       this.commentDraft = input.value;
@@ -535,7 +568,7 @@ export class CardModal extends Modal {
         this.focusComment = true;
         await this.reload();
       } catch (e) {
-        new Notice(`留言失敗：${e instanceof Error ? e.message : String(e)}`);
+        new Notice(t("comments.failed", { msg: errMsg(e) }));
       } finally {
         this.sendingComment = false;
         sync();
@@ -556,6 +589,46 @@ export class CardModal extends Modal {
     if (this.focusComment) {
       this.focusComment = false;
       window.setTimeout(() => input.focus(), 0);
+    }
+  }
+
+  private renderComment(parent: HTMLElement, c: BoardCard, m: Comment & { resolved: boolean }, me: string, isUnread: boolean) {
+    const row = parent.createDiv({ cls: ["ob-comment", m.resolved ? "is-resolved" : "", isUnread ? "is-unread" : ""].filter(Boolean) });
+    this.plugin.avatar(row, m.author, { size: "m", tooltip: "" });
+    const bubble = row.createDiv("ob-comment-main");
+    const head = bubble.createDiv("ob-comment-head");
+    head.createSpan({ cls: "ob-comment-author", text: m.author });
+    const time = head.createSpan({ cls: "ob-comment-time", text: relativeTime(m.at) });
+    setTooltip(time, m.at, { delay: 300 });
+    if (isUnread) {
+      head.createSpan("ob-unread-dot");
+      const b = head.createEl("button", { cls: "ob-text-btn ob-comment-read" });
+      setIcon(b.createSpan("ob-btn-icon"), "check");
+      b.createSpan({ text: t("comments.markRead") });
+      b.onclick = () => void this.plugin.markCommentsRead(c.id, [m]).then(() => this.render());
+    } else if (!m.resolved && m.author !== me && this.plugin.isCommentRead(c.id, m)) {
+      const r = head.createSpan({ cls: "ob-comment-readmark" });
+      setIcon(r.createSpan("ob-btn-icon"), "check");
+      r.createSpan({ text: t("comments.read") });
+    }
+    const text = stripImageEmbeds(m.text);
+    if (text) bubble.createDiv({ cls: "ob-comment-text", text });
+    const imgs = extractImages(m.text);
+    if (imgs.length) {
+      const strip = bubble.createDiv("ob-comment-thumbs");
+      for (const l of imgs) renderThumb(strip, this.app, l, this.file.path, "ob-comment-thumb", () => this.openLightbox(l));
+    }
+  }
+
+  /** 整串標為已結束 / 重新開啟：寫進便條紙（對方經 Relay 也看得到）。 */
+  private async updateThread(action: "resolve" | "reopen") {
+    try {
+      if (action === "resolve") await this.plugin.store.resolveComments(this.file, this.plugin.settings.myName.trim());
+      else await this.plugin.store.reopenComments(this.file);
+      this.resolvedOpen = false;
+      await this.reload();
+    } catch (e) {
+      new Notice(t("comments.resolvedFailed", { msg: errMsg(e) }));
     }
   }
 
