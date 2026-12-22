@@ -81,7 +81,7 @@ export default class BoardPlugin extends Plugin {
     this.app.workspace.onLayoutReady(() => {
       this.writePresence(true);
       // vault 索引完成後才比對（Obsidian 關著時的變更 → 合併成一則摘要）
-      window.setTimeout(() => void this.notifier.init().catch((e) => console.error("[obsidian-board] notify", e)), 1500);
+      window.setTimeout(() => void this.notifier.init().catch((e) => console.error("[sticky-board] notify", e)), 1500);
     });
 
     this.addCommand({ id: "open-notifications", name: "開啟通知", callback: () => void this.activateView().then(() => this.openNotificationPanel()) });
@@ -128,7 +128,7 @@ export default class BoardPlugin extends Plugin {
   }
 
   private writePresence(force = false) {
-    void this.presence.write(this.currentCardId(), force).catch((e) => console.error("[obsidian-board] presence", e));
+    void this.presence.write(this.currentCardId(), force).catch((e) => console.error("[sticky-board] presence", e));
   }
 
   async activateView() {

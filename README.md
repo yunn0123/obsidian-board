@@ -55,8 +55,10 @@ Once the plugin is listed in the Obsidian community plugin directory:
 ### Manual install
 
 1. Download `main.js`, `manifest.json` and `styles.css` from the latest release (or build them yourself, see [Development](#development)).
-2. Copy them into `<your vault>/.obsidian/plugins/obsidian-board/`.
+2. Copy them into `<your vault>/.obsidian/plugins/sticky-board/`.
 3. Reload Obsidian, then enable **Sticky Board** in **Settings → Community plugins**.
+
+> Upgrading from an early build that used the folder `plugins/obsidian-board/`: disable the old plugin, install into `plugins/sticky-board/`, and copy the old `data.json` into the new folder to keep your settings (`npm run install-plugin` does this for you). Then delete the old folder.
 
 ## Getting started
 
@@ -187,7 +189,7 @@ Project layout: `src/core/` is shared parsing, dependency graph and rules; `src/
 Sticky Board（便條板）是給兩人共用的 Obsidian 便條紙專案進度板。每張便條紙就是一個 Markdown 檔（YAML frontmatter），沒有 plugin 也能讀寫；另附一個 MCP server，讓 Claude Code / Codex 也能讀寫便條板。
 
 - **功能**：依類型分欄（欄頂直接輸入名稱新增、拖曳把手換類型並自動重新編號 id）、依賴排序與循環偵測、「可以先做」清單、甘特圖、卡片上每個資訊點了就地編輯、彈出視窗打開即可編輯、狀態按鈕、留言、圖片（貼上／拖曳／縮圖／lightbox）、通知（鈴鐺、Obsidian 通知、桌面通知、離線摘要）、誰在線上／在看哪張。
-- **安裝**：上架後從「設定 → 第三方外掛 → 瀏覽」搜尋 Sticky Board；或手動把 `main.js`、`manifest.json`、`styles.css` 放進 `<vault>/.obsidian/plugins/obsidian-board/`。開發時可用 `npm run build && npm run install-plugin -- --vault "/絕對路徑/MyVault"`。
+- **安裝**：上架後從「設定 → 第三方外掛 → 瀏覽」搜尋 Sticky Board；或手動把 `main.js`、`manifest.json`、`styles.css` 放進 `<vault>/.obsidian/plugins/sticky-board/`。開發時可用 `npm run build && npm run install-plugin -- --vault "/絕對路徑/MyVault"`。
 - **設定**：便條板資料夾（要和 Relay 共享的資料夾一致）、我的名字（兩台要填不同名字）、卡片縮圖、通知種類、頭像。通知、已讀與頭像只存在各自電腦的 plugin 設定（data.json），不寫進便條紙。
 - **搭配 Relay**：plugin 不負責同步。用 [Relay](https://relay.md) 共享便條板資料夾，兩邊設定同一個資料夾即可；資料夾內有檔案變動畫面會自動更新。要讓對方看到圖片，附件要存在共享資料夾裡面，且 Relay 方案要支援附件同步。
 - **便條紙格式**：見 [docs/format.md](docs/format.md)。

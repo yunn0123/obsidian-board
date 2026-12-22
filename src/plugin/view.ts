@@ -12,7 +12,7 @@ import { renderGantt } from "./gantt";
 import { errMsg, hideDepsPopover, moveCard, personMenu, pickDate, savePatch, typeMenu, wireDepsAnchor } from "./inline";
 import { BoardCard, Snapshot } from "./store";
 
-export const VIEW_TYPE = "obsidian-board-view";
+export const VIEW_TYPE = "sticky-board-view";
 
 export const STATUS_LABEL: Record<Status, string> = { todo: "待辦", doing: "進行中", done: "完成" };
 const PALETTE = ["yellow", "blue", "green", "pink", "purple", "orange", "cyan", "red"];

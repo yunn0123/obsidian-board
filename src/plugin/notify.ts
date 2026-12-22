@@ -217,7 +217,7 @@ export class Notifier {
         void this.open(x.id);
       };
     } catch (e) {
-      console.error("[obsidian-board] desktop notification", e);
+      console.error("[sticky-board] desktop notification", e);
     }
   }
 
