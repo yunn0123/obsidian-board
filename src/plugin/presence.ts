@@ -70,11 +70,12 @@ export class Presence {
       const { yaml } = splitFrontmatter(await this.app.vault.cachedRead(f));
       if (!yaml) continue;
       try {
-        const data = YAML.parse(yaml) ?? {};
-        const at = String(data.at ?? "");
+        const data = (YAML.parse(yaml) ?? {}) as Record<string, unknown>;
+        const text = (v: unknown) => (typeof v === "string" || typeof v === "number" ? String(v) : "");
+        const at = text(data.at);
         const t = Date.parse(at);
         if (!Number.isFinite(t) || now - t > maxAge) continue;
-        out.push({ name: String(data.name ?? f.basename), card: data.card ? String(data.card) : null, at });
+        out.push({ name: text(data.name) || f.basename, card: text(data.card) || null, at });
       } catch {
         /* 壞掉的檔案略過 */
       }

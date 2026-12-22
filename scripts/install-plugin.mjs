@@ -46,4 +46,4 @@ writeFileSync(dataFile, JSON.stringify(data, null, 2));
 console.log(`已安裝到 ${dest}`);
 console.log(`vault：${vault}`);
 console.log(`便條板資料夾：${data.boardFolder ?? "便條板（預設）"}　我的名字：${data.myName || "（未設定，請到 plugin 設定頁填）"}`);
-console.log("接著在 Obsidian：設定 → 第三方外掛 → 關閉限制模式 → 重新載入外掛清單 → 啟用「便條板 Obsidian Board」");
+console.log("接著在 Obsidian：設定 → 第三方外掛 → 關閉限制模式 → 重新載入外掛清單 → 啟用「Sticky Board」");

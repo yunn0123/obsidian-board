@@ -16,5 +16,5 @@ await build({
   sourcemap: process.argv.includes("--dev") ? "inline" : false,
   logLevel: "info",
 });
-copyFileSync("src/plugin/manifest.json", `${outdir}/manifest.json`);
+copyFileSync("manifest.json", `${outdir}/manifest.json`);
 copyFileSync("src/plugin/styles.css", `${outdir}/styles.css`);

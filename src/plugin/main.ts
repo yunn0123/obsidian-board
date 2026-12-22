@@ -43,14 +43,14 @@ export default class BoardPlugin extends Plugin {
     this.store.onLocalWrite = (path, content) => this.notifier.markLocal(path, content);
 
     this.registerView(VIEW_TYPE, (leaf) => new BoardView(leaf, this));
-    this.addRibbonIcon("sticky-note", "開啟便條板", () => this.activateView());
-    this.addCommand({ id: "open-board", name: "開啟便條板", callback: () => this.activateView() });
-    this.addCommand({ id: "create-card", name: "新增便條紙", callback: () => this.openCreateModal() });
+    this.addRibbonIcon("sticky-note", "開啟便條板", () => void this.activateView());
+    this.addCommand({ id: "open-board", name: "開啟便條板", callback: () => void this.activateView() });
+    this.addCommand({ id: "create-card", name: "新增便條紙", callback: () => void this.openCreateModal() });
     this.addSettingTab(new BoardSettingTab(this.app, this));
 
     // 檔案變動（自己改、MCP 從外部寫入、Relay 同步進來）→ 重新整理畫面
-    const refreshAll = debounce(() => this.forEachView((v) => v.refresh()), 300, true);
-    const refreshPresence = debounce(() => this.forEachView((v) => v.refreshPresence()), 300, true);
+    const refreshAll = debounce(() => this.forEachView((v) => void v.refresh()), 300, true);
+    const refreshPresence = debounce(() => this.forEachView((v) => void v.refreshPresence()), 300, true);
     const onChange = (file: TAbstractFile, oldPath?: string) => {
       for (const p of [file.path, oldPath]) {
         if (!p) continue;
@@ -70,14 +70,14 @@ export default class BoardPlugin extends Plugin {
       this.app.vault.on("modify", (f) => {
         onChange(f);
         maybeNotify(f);
-        if (f instanceof TFile) this.maybeFixDoneAt(f);
+        if (f instanceof TFile) void this.maybeFixDoneAt(f);
       }),
     );
 
     // presence：開啟的檔案改變時立即寫，另每 30 秒心跳一次；另外定期重畫讓過期的人消失
     this.registerEvent(this.app.workspace.on("file-open", () => this.writePresence()));
     this.registerInterval(window.setInterval(() => this.writePresence(true), HEARTBEAT_MS));
-    this.registerInterval(window.setInterval(() => this.forEachView((v) => v.refreshPresence()), HEARTBEAT_MS));
+    this.registerInterval(window.setInterval(() => this.forEachView((v) => void v.refreshPresence()), HEARTBEAT_MS));
     this.app.workspace.onLayoutReady(() => {
       this.writePresence(true);
       // vault 索引完成後才比對（Obsidian 關著時的變更 → 合併成一則摘要）
@@ -135,7 +135,7 @@ export default class BoardPlugin extends Plugin {
     const existing = this.app.workspace.getLeavesOfType(VIEW_TYPE)[0];
     const leaf = existing ?? this.app.workspace.getLeaf("tab");
     if (!existing) await leaf.setViewState({ type: VIEW_TYPE, active: true });
-    this.app.workspace.revealLeaf(leaf);
+    await this.app.workspace.revealLeaf(leaf);
   }
 
   openCard(file: TFile) {
@@ -163,7 +163,7 @@ export default class BoardPlugin extends Plugin {
   }
 
   async loadSettings() {
-    this.settings = Object.assign({}, DEFAULTS, await this.loadData());
+    this.settings = Object.assign({}, DEFAULTS, (await this.loadData()) as Partial<BoardSettings> | null);
     this.settings.avatars = { ...(this.settings.avatars ?? {}) };
     const n = this.settings.notify ?? NOTIFY_DEFAULTS;
     this.settings.notify = { ...NOTIFY_DEFAULTS, ...n, kinds: { ...NOTIFY_DEFAULTS.kinds, ...(n.kinds ?? {}) } };

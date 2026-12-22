@@ -86,7 +86,7 @@ export async function saveImages(app: App, files: File[], sourcePath: string): P
 export function pickImages(doc: Document = activeDocument): Promise<File[]> {
   return new Promise((resolve) => {
     const input = doc.body.createEl("input", { type: "file", attr: { accept: "image/*", multiple: "" } });
-    input.style.display = "none";
+    input.hide();
     input.onchange = () => {
       resolve(Array.from(input.files ?? []));
       input.remove();

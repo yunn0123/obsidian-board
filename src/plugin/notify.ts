@@ -188,8 +188,8 @@ export class Notifier {
       if (x.kind === "comment" && x.detail) box.createDiv({ cls: "ob-notice-detail", text: stripImageEmbeds(x.detail) || "（圖片）" });
     });
     const notice = new Notice(frag, 8000);
-    notice.noticeEl.addClass("ob-notice-wrap");
-    notice.noticeEl.onclick = () => void this.open(x.id);
+    notice.messageEl.addClass("ob-notice-wrap");
+    notice.messageEl.onclick = () => void this.open(x.id);
   }
 
   private summaryNotice(list: BoardNotification[]) {
@@ -203,8 +203,8 @@ export class Notifier {
       box.createDiv({ cls: "ob-notice-detail", text: `${parts.join("、")}。點這裡或鈴鐺查看。` });
     });
     const notice = new Notice(frag, 10000);
-    notice.noticeEl.addClass("ob-notice-wrap");
-    notice.noticeEl.onclick = () => void this.plugin.activateView().then(() => this.plugin.openNotificationPanel());
+    notice.messageEl.addClass("ob-notice-wrap");
+    notice.messageEl.onclick = () => void this.plugin.activateView().then(() => this.plugin.openNotificationPanel());
   }
 
   private desktop(x: BoardNotification) {

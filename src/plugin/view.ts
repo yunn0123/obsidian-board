@@ -71,8 +71,7 @@ function showDepsPopover(anchor: HTMLElement, c: BoardCard, snap: Snapshot, inCy
   const left = Math.max(8, Math.min(r.left - 6, win.innerWidth - pr.width - 8));
   const below = r.bottom + 6;
   const top = below + pr.height > win.innerHeight - 8 ? r.top - pr.height - 6 : below;
-  pop.style.left = `${left}px`;
-  pop.style.top = `${top}px`;
+  pop.setCssProps({ left: `${left}px`, top: `${top}px` });
 }
 
 /** ISO（含時區）→ 本地 `YYYY-MM-DD HH:mm`，給 relativeTime 用。 */
@@ -301,8 +300,7 @@ export class BoardView extends ItemView {
     // 貼齊鈴鐺右下
     const r = this.bellEl.getBoundingClientRect();
     const win = this.bellEl.ownerDocument.defaultView ?? window;
-    p.style.top = `${r.bottom + 6}px`;
-    p.style.right = `${Math.max(8, win.innerWidth - r.right)}px`;
+    p.setCssProps({ top: `${r.bottom + 6}px`, right: `${Math.max(8, win.innerWidth - r.right)}px` });
   }
 
   private renderWarnings(el: HTMLElement, snap: Snapshot) {

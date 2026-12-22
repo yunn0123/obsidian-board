@@ -44,7 +44,7 @@ export interface ParsedFile {
 
 /** 切出 frontmatter 文字與內文。沒有 frontmatter 時 yaml 為 null。 */
 export function splitFrontmatter(text: string): { yaml: string | null; body: string } {
-  const src = text.replace(/^﻿/, "");
+  const src = text.replace(/^\uFEFF/, "");
   const first = /^---[ \t]*\r?\n/.exec(src);
   if (!first) return { yaml: null, body: src };
   let pos = first[0].length;
@@ -67,13 +67,16 @@ export function splitFrontmatter(text: string): { yaml: string | null; body: str
 function str(v: unknown): string | null {
   if (v === null || v === undefined || v === "") return null;
   if (v instanceof Date) return v.toISOString();
-  return String(v);
+  if (Array.isArray(v)) return v.join(",");
+  if (typeof v === "string") return v;
+  if (typeof v === "number" || typeof v === "boolean" || typeof v === "bigint") return String(v);
+  return JSON.stringify(v) ?? null;
 }
 
 function strList(v: unknown): string[] {
   if (v === null || v === undefined || v === "") return [];
   if (Array.isArray(v)) return v.map(str).filter((x): x is string => x !== null).map(stripLink);
-  return String(v).split(",").map((s) => stripLink(s.trim())).filter(Boolean);
+  return (str(v) ?? "").split(",").map((s) => stripLink(s.trim())).filter(Boolean);
 }
 
 /** 容許 Obsidian 連結寫法 [[dev-012]] / [[dev-012|別名]]。 */
@@ -106,16 +109,16 @@ export function parseCard(text: string, fallback: { id: string; type: string }):
 
   let status = (str(data.status) ?? "todo").toLowerCase() as Status;
   if (!STATUSES.includes(status)) {
-    warnings.push(`status「${data.status}」不合法，視為 todo`);
+    warnings.push(`status「${str(data.status) ?? ""}」不合法，視為 todo`);
     status = "todo";
   }
   const gh = data.github;
   const github =
     gh && typeof gh === "object" && !Array.isArray(gh)
       ? {
-          repo: str((gh as any).repo),
-          pr: (gh as any).pr ?? null,
-          commit: str((gh as any).commit),
+          repo: str((gh as Record<string, unknown>).repo),
+          pr: ((gh as Record<string, unknown>).pr as string | number | null | undefined) ?? null,
+          commit: str((gh as Record<string, unknown>).commit),
         }
       : null;
 
