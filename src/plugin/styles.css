@@ -26,6 +26,8 @@ body {
   --ob-shadow-rest: 0 1px 2px rgba(0, 0, 0, 0.05);
   --ob-shadow-raised: 0 1px 2px rgba(0, 0, 0, 0.08), 0 1px 1px rgba(0, 0, 0, 0.04);
   --ob-shadow-hover: 0 2px 4px rgba(0, 0, 0, 0.06), 0 8px 16px rgba(0, 0, 0, 0.08);
+  /* 輸入框聚焦時的 1px 框線：低調的淺灰（深色主題自動是對應的淡灰），只暗示「這裡在輸入」 */
+  --ob-focus-line: var(--background-modifier-border-hover);
 }
 
 /* ---------- 共用小元件 ---------- */
@@ -855,7 +857,7 @@ button.ob-cm-dep:hover { background: var(--background-modifier-hover); border-co
 .ob-comment-thumb { width: 72px; height: 54px; border-radius: var(--radius-s); border: 1px solid var(--background-modifier-border); }
 .ob-comment-thumb.ob-img-missing { width: auto; padding: 0 var(--size-4-2); }
 .ob-comment-form .ob-attach { flex: none; height: 32px; width: 32px; padding: 0; justify-content: center; }
-.ob-comment-input.is-dragover, .ob-cm-textarea.is-dragover { border-color: var(--interactive-accent); }
+.ob-comment-input.is-dragover, .ob-cm-textarea.is-dragover { border-color: var(--background-modifier-border-focus); }
 .ob-cm-body-label { display: flex; align-items: center; justify-content: space-between; }
 .ob-cm-body-label .ob-attach-text {
   height: 24px;
@@ -1068,12 +1070,14 @@ button.ob-cm-dep:hover { background: var(--background-modifier-hover); border-co
 /* 標題：直接是輸入框，看起來像標題，hover/focus 才出現框 */
 .ob-cm-title { width: 100%; }
 .ob-cm-title-input {
+  /* 貼著彈出視窗左上角：圓角與外框同心＝外框圓角 − 間距（內距 16px − 左移 8px），最小 6px */
+  --ob-inset: calc(var(--size-4-4) - 8px);
   display: block;
   width: 100%;
   margin: -4px 0 -4px -8px;
   padding: 4px 8px;
   border: 1px solid transparent;
-  border-radius: var(--radius-s);
+  border-radius: max(6px, calc(var(--modal-radius, 24px) - var(--ob-inset)));
   background: transparent;
   box-shadow: none;
   resize: none;
@@ -1276,7 +1280,7 @@ button.ob-cm-dep-remove svg { width: 12px; height: 12px; }
 
 /* ---------- 卡片：就地編輯 ---------- */
 .ob-card .ob-editable { cursor: pointer; border-radius: var(--radius-s); }
-.ob-card .ob-title.ob-editable { margin: -2px -4px; padding: 2px 4px; cursor: text; }
+.ob-card .ob-title.ob-editable { margin: -2px -4px; padding: 2px 4px; cursor: text; border-radius: max(6px, calc(var(--radius-m) - var(--size-4-3) + 4px)); }
 .ob-card .ob-title.ob-editable:hover { background: var(--background-modifier-hover); }
 .ob-card .ob-title.is-unnamed { color: var(--text-faint); font-style: italic; }
 .ob-title-input {
@@ -1285,7 +1289,8 @@ button.ob-cm-dep-remove svg { width: 12px; height: 12px; }
   padding: 2px 4px;
   resize: none;
   overflow: hidden;
-  border-radius: var(--radius-s);
+  /* 卡片內：卡片圓角 − 間距（內距 12px − 左移 4px），最小 6px */
+  border-radius: max(6px, calc(var(--radius-m) - var(--size-4-3) + 4px));
   font: inherit;
   font-size: var(--font-ui-medium);
   font-weight: var(--font-medium, 500);
@@ -1385,8 +1390,9 @@ button.ob-col-add svg { width: 14px; height: 14px; }
   flex-direction: column;
   gap: 6px;
   padding: var(--size-4-2);
-  border: 1px solid var(--interactive-accent);
-  border-radius: var(--radius-m);
+  border: 1px solid var(--ob-focus-line);
+  /* 和欄（外框）同心：欄圓角 − 欄內距，最小 6px */
+  border-radius: max(6px, calc(var(--radius-l) - var(--size-4-2)));
   background: var(--background-primary);
   box-shadow: none;
 }
@@ -1634,7 +1640,7 @@ button.ob-col-add svg { width: 14px; height: 14px; }
 .ob-modal input[type="text"]:focus, .ob-modal input[type="date"]:focus, .ob-modal input[type="search"]:focus, .ob-modal textarea:focus,
 .ob-deps-popover input:focus, .ob-menu input:focus,
 .ob-modal input:focus-visible, .ob-modal textarea:focus-visible, .ob-board input:focus-visible, .ob-board textarea:focus-visible {
-  border-color: var(--interactive-accent);
+  border-color: var(--ob-focus-line);
   box-shadow: none;
   outline: none;
 }
@@ -1643,7 +1649,7 @@ button.ob-col-add svg { width: 14px; height: 14px; }
 .ob-dep-adder-row input, .ob-dep-adder-row input:focus,
 .ob-menu-add input, .ob-menu-add input:focus { border-color: transparent; }
 .ob-dep-adder-row { border: 1px solid transparent; }
-.ob-dep-adder-row:focus-within { border-color: var(--interactive-accent); background: var(--background-primary); }
+.ob-dep-adder-row:focus-within { border-color: var(--ob-focus-line); background: var(--background-primary); }
 /* 新增視窗、留言框這類一般輸入框：沒有框線，用淡底色讓人看得出是輸入框 */
 .ob-modal .setting-item-control input[type="text"], .ob-modal .setting-item-control input[type="date"],
 .ob-modal .search-input-container input, .ob-comment-input, .ob-cm-textarea {
@@ -1692,7 +1698,7 @@ button.ob-col-add svg { width: 14px; height: 14px; }
 .ob-menu-add.is-input { cursor: default; }
 .ob-menu-add input { flex: 1; min-width: 0; height: 26px; padding: 0 6px; background: var(--background-primary); border-radius: var(--radius-s); }
 .ob-menu-add.is-input { background: transparent; }
-.ob-menu-add.is-input:focus-within { box-shadow: inset 0 0 0 1px var(--interactive-accent); }
+.ob-menu-add.is-input:focus-within { box-shadow: inset 0 0 0 1px var(--ob-focus-line); }
 .ob-menu-empty { padding: 6px var(--size-4-2); color: var(--text-faint); }
 .is-menu-open { background: var(--background-modifier-hover) !important; }
 
