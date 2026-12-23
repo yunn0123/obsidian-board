@@ -1,7 +1,8 @@
 #!/usr/bin/env node
-// obsidian-board MCP server（stdio）。
+// sticky-board MCP server（stdio）。
 // 便條板資料夾：--board <路徑> 或環境變數 BOARD_DIR；
 // 或 --vault <vault 路徑> [--folder 便條板]（環境變數 BOARD_VAULT / BOARD_FOLDER）。
+import { readFileSync } from "node:fs";
 import path from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
@@ -67,9 +68,14 @@ const github = z
   })
   .describe("GitHub 對應（選用）");
 
+// 版本跟著 package.json（npm 套件一定會帶 package.json）。
+const VERSION: string = JSON.parse(
+  readFileSync(new URL("../../package.json", import.meta.url), "utf8"),
+).version;
+
 export function createServer(boardDir: string): McpServer {
   const board = new Board(boardDir);
-  const server = new McpServer({ name: "obsidian-board", version: "0.1.0" });
+  const server = new McpServer({ name: "sticky-board", version: VERSION });
 
   server.registerTool(
     "list_types",
@@ -278,7 +284,7 @@ async function main() {
   const dir = resolveBoardDir(process.argv.slice(2), process.env);
   const server = createServer(dir);
   await server.connect(new StdioServerTransport());
-  console.error(`obsidian-board MCP server 已啟動，便條板：${dir}`);
+  console.error(`sticky-board MCP server ${VERSION} 已啟動，便條板：${dir}`);
 }
 
 main().catch((e) => {

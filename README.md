@@ -120,22 +120,14 @@ The full specification (ids, statuses, dependencies, comments, presence files) i
 
 ## MCP server for Claude Code and Codex (optional, installed separately)
 
-The repository also contains an MCP server that lets AI coding agents list, create, edit, finish and comment on cards. It is **not** part of the Obsidian plugin and is not installed from Community plugins. It is a separate Node.js program that reads and writes the board folder directly.
+The MCP server lets AI coding agents list, create, edit, finish and comment on cards. It is **not** part of the Obsidian plugin and is not installed from Community plugins. It is a separate Node.js program, published on npm as [`sticky-board-mcp`](https://www.npmjs.com/package/sticky-board-mcp), that reads and writes the board folder directly.
 
-Requirements: Node.js 22 or later.
-
-```sh
-git clone https://github.com/yunn0123/obsidian-board.git
-cd obsidian-board
-npm install
-npm run build        # builds dist/mcp/server.js
-```
+Requirements: Node.js 22 or later. `npx` downloads and runs the server, so there is nothing to clone or build.
 
 **Claude Code**
 
 ```sh
-claude mcp add obsidian-board --scope user -- \
-  node /absolute/path/obsidian-board/dist/mcp/server.js --vault "/absolute/path/MyVault"
+claude mcp add sticky-board --scope user -- npx -y sticky-board-mcp --vault "/path/to/vault"
 ```
 
 Check the connection with `claude mcp list`.
@@ -143,12 +135,25 @@ Check the connection with `claude mcp list`.
 **Codex** (`~/.codex/config.toml`)
 
 ```toml
-[mcp_servers.obsidian-board]
-command = "node"
-args = ["/absolute/path/obsidian-board/dist/mcp/server.js", "--vault", "/absolute/path/MyVault"]
+[mcp_servers.sticky-board]
+command = "npx"
+args = ["-y", "sticky-board-mcp", "--vault", "/path/to/vault"]
 # If your board folder is not named 便條板:
 # env = { BOARD_FOLDER = "Board" }
 ```
+
+**From source** (instead of npx)
+
+```sh
+git clone https://github.com/yunn0123/obsidian-board.git
+cd obsidian-board
+npm install
+npm run build        # builds dist/mcp/server.js
+claude mcp add sticky-board --scope user -- \
+  node /absolute/path/obsidian-board/dist/mcp/server.js --vault "/absolute/path/MyVault"
+```
+
+For Codex, use `command = "node"` and `args = ["/absolute/path/obsidian-board/dist/mcp/server.js", "--vault", "/absolute/path/MyVault"]`.
 
 Ways to point the server at the board (the first one found wins):
 
@@ -198,5 +203,5 @@ Sticky Board（便條板）是給兩人共用的 Obsidian 便條紙專案進度�
 - **設定**：便條板資料夾（要和 Relay 共享的資料夾一致）、我的名字（兩台要填不同名字）、卡片縮圖、通知種類、頭像。通知、已讀與頭像只存在各自電腦的 plugin 設定（data.json），不寫進便條紙。
 - **搭配 Relay**：plugin 不負責同步。用 [Relay](https://relay.md) 共享便條板資料夾，兩邊設定同一個資料夾即可；資料夾內有檔案變動畫面會自動更新。要讓對方看到圖片，附件要存在共享資料夾裡面，且 Relay 方案要支援附件同步。
 - **便條紙格式**：見 [docs/format.md](docs/format.md)。
-- **MCP server**：不在 Obsidian 外掛商店裡，需另外 clone 這個 repo、`npm install && npm run build`，再依上方英文段落接到 Claude Code（`claude mcp add ...`）或 Codex（`~/.codex/config.toml`）。需要 Node.js 22 以上。
+- **MCP server**：不在 Obsidian 外掛商店裡，已發布到 npm（`sticky-board-mcp`），需要 Node.js 22 以上。Claude Code：`claude mcp add sticky-board --scope user -- npx -y sticky-board-mcp --vault "/path/to/vault"`；Codex 在 `~/.codex/config.toml` 設 `command = "npx"`、`args = ["-y", "sticky-board-mcp", "--vault", "/path/to/vault"]`。也可以 clone 這個 repo 從原始碼建置，見上方英文段落。
 - **限制**：Relay 免費方案不同步圖片（對方只看到「圖片尚未同步」佔位）；通知只在 Obsidian 開著時即時；「誰改的」是推測的，你自己在 Obsidian 外的修改也會被當成對方；presence 會每 30 秒寫一次 `_presence/<名字>.md`，且以各自電腦時鐘判斷 2 分鐘離線。

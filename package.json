@@ -1,28 +1,46 @@
 {
-  "name": "obsidian-board",
+  "name": "sticky-board-mcp",
   "version": "0.2.0",
-  "description": "兩人共用的 Obsidian 便條紙進度板：共用核心 + MCP server",
+  "description": "MCP server for Sticky Board: lets Claude Code, Codex and other MCP clients read and update a shared Obsidian sticky-note kanban board (plain Markdown files).",
   "type": "module",
   "license": "MIT",
-  "private": true,
+  "author": "yunn0123",
+  "keywords": [
+    "mcp",
+    "obsidian",
+    "kanban",
+    "claude",
+    "codex"
+  ],
   "bin": {
-    "obsidian-board-mcp": "dist/mcp/server.js"
+    "sticky-board-mcp": "dist/mcp/server.js"
   },
+  "files": [
+    "dist/mcp/*.js",
+    "dist/core/*.js",
+    "!dist/**/*.test.js",
+    "README.md",
+    "LICENSE"
+  ],
   "engines": {
     "node": ">=22"
   },
+  "publishConfig": {
+    "access": "public"
+  },
   "scripts": {
-    "build": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.json && tsc -p tsconfig.plugin.json && node scripts/build-plugin.mjs",
+    "build": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.json && tsc -p tsconfig.plugin.json && node scripts/build-plugin.mjs && node -e \"require('fs').chmodSync('dist/mcp/server.js',0o755)\"",
     "test": "npm run build && node --test \"dist/**/*.test.js\"",
     "start": "node dist/mcp/server.js",
     "smoke": "npm run build && node dist/scripts/smoke.js",
     "install-plugin": "node scripts/install-plugin.mjs",
-    "dev-plugin": "node scripts/build-plugin.mjs --dev"
+    "dev-plugin": "node scripts/build-plugin.mjs --dev",
+    "prepublishOnly": "npm test"
   },
   "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.32.2",
-    "yaml": "^2.9.1",
-    "zod": "^4.6.7"
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "yaml": "2.9.1",
+    "zod": "4.6.7"
   },
   "devDependencies": {
     "@types/node": "^22.20.8",
