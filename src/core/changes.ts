@@ -22,8 +22,12 @@ export interface CardChange {
   kind: ChangeKind;
   cardId: string;
   title: string;
-  /** 做這件事的人；留言有作者，其它從內容看不出來時為 null */
-  actor: string | null;
+  /**
+   * 留言的作者（寫在便條紙裡，是真的）。其它變化從檔案內容看不出是誰改的，所以不記、也不猜。
+   */
+  author?: string;
+  /** 狀態變化的新狀態 */
+  to?: Status;
   /** 例：「待辦 → 完成」、留言內容 */
   detail: string;
   /** 這張卡（變更後）是不是指派給我 */
@@ -63,22 +67,21 @@ export function diffCard(
   const toMe = !!meName && card.assignee === meName;
   const base = { cardId: card.id, title: card.title, toMe };
   if (!prev) {
-    const by = card.requester && card.requester !== meName ? card.requester : null;
-    return [{ ...base, kind: "created", actor: by, detail: toMe ? t("notify.assignedDetail") : "" }];
+    return [{ ...base, kind: "created", detail: toMe ? t("notify.assignedDetail") : "" }];
   }
   const out: CardChange[] = [];
   if (prev.status !== next.status) {
-    out.push({ ...base, kind: "status", actor: null, detail: `${statusLabel(prev.status)} → ${statusLabel(next.status)}` });
+    out.push({ ...base, kind: "status", to: next.status, detail: `${statusLabel(prev.status)} → ${statusLabel(next.status)}` });
   }
-  if (toMe && prev.assignee !== next.assignee) out.push({ ...base, kind: "assigned", actor: null, detail: t("notify.assignedDetail") });
+  if (toMe && prev.assignee !== next.assignee) out.push({ ...base, kind: "assigned", detail: t("notify.assignedDetail") });
   const seen = new Set(prev.comments);
   for (const m of parseComments(card.body)) {
     if (seen.has(hash(`${m.author}|${m.at}|${m.text}`)) || m.author === meName) continue;
-    out.push({ ...base, kind: "comment", actor: m.author, detail: m.text });
+    out.push({ ...base, kind: "comment", author: m.author, detail: m.text });
   }
   const assigneeAway = prev.assignee !== next.assignee && !toMe;
   if (!out.length && (prev.title !== next.title || prev.rest !== next.rest || assigneeAway)) {
-    out.push({ ...base, kind: "edited", actor: null, detail: prev.title !== next.title ? t("notify.titleChanged", { title: next.title }) : "" });
+    out.push({ ...base, kind: "edited", detail: prev.title !== next.title ? t("notify.titleChanged", { title: next.title }) : "" });
   }
   return out;
 }
@@ -97,4 +100,34 @@ export function diffBoard(
     changes.push(...diffCard(prev[c.id], s, c, me));
   }
   return { changes, next };
+}
+
+/** 舊通知沒有 to，只存了「待辦 → 完成」這種文字（可能是另一種語言）；從文字找回狀態。 */
+function statusOf(n: Pick<CardChange, "to" | "detail">): Status | null {
+  if (n.to) return n.to;
+  const label = n.detail.split(" → ").pop() ?? "";
+  return (["todo", "doing", "done"] as const).find((k) => t(`status.${k}`, undefined, "zh") === label || t(`status.${k}`, undefined, "en") === label) ?? null;
+}
+
+/**
+ * 通知的一句話：只說哪張便條紙發生了什麼，不說是誰（看不出來，也不猜）。
+ * 例：Card “X” was updated／便條「X」已修改。
+ */
+export function notifyText(n: Pick<CardChange, "kind" | "cardId" | "title" | "toMe" | "to" | "detail">): string {
+  const title = n.title || n.cardId;
+  switch (n.kind) {
+    case "created":
+      return t(n.toMe ? "notify.createdToMe" : "notify.created", { title });
+    case "status": {
+      const s = statusOf(n);
+      if (s === "done") return t("notify.done", { title });
+      return s ? t("notify.statusTo", { title, status: t(`status.${s}`) }) : t("notify.edited", { title });
+    }
+    case "comment":
+      return t("notify.commented", { title });
+    case "assigned":
+      return t("notify.assigned", { title });
+    default:
+      return t("notify.edited", { title });
+  }
 }

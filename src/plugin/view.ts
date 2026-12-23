@@ -7,7 +7,8 @@ import { extractImages, stripImageEmbeds } from "../core/images";
 import { dueState, todayLocal } from "../core/rules";
 import type BoardPlugin from "./main";
 import { Lightbox, renderThumb } from "./images";
-import { describe } from "./notify";
+import { kindIcon, notifyDetail } from "./notify";
+import { notifyText } from "../core/changes";
 import { PresenceEntry } from "./presence";
 import { renderGantt } from "./gantt";
 import { errMsg, hideDepsPopover, moveCard, personMenu, pickDate, savePatch, typeMenu, wireDepsAnchor } from "./inline";
@@ -323,18 +324,13 @@ export class BoardView extends ItemView {
     }
     for (const n of list.slice(0, 50)) {
       const row = body.createDiv({ cls: ["ob-np-item", n.read ? "" : "is-unread"].filter(Boolean) });
-      this.plugin.avatar(row, n.actor, { size: "m", tooltip: "" });
+      setIcon(row.createSpan("ob-np-icon"), kindIcon(n));
       const main = row.createDiv("ob-np-main");
-      const { who, what } = describe(n);
-      const line = main.createDiv("ob-np-line");
-      line.createSpan({ cls: "ob-np-who", text: who });
-      line.createSpan({ text: ` ${what}` });
-      const card = main.createDiv("ob-np-card");
-      card.createSpan({ cls: "ob-id", text: n.cardId });
-      card.createSpan({ cls: "ob-np-card-title", text: n.title });
-      if (n.kind === "comment" && n.detail) main.createDiv({ cls: "ob-np-detail", text: stripImageEmbeds(n.detail) || t("common.image") });
-      else if (n.kind === "status") main.createDiv({ cls: "ob-np-detail", text: n.detail });
+      main.createDiv({ cls: "ob-np-line", text: notifyText(n) });
+      const detail = notifyDetail(n);
+      if (detail) main.createDiv({ cls: "ob-np-detail", text: detail });
       const meta = main.createDiv("ob-np-meta");
+      meta.createSpan({ cls: "ob-id", text: n.cardId });
       meta.createSpan({ text: relativeTime(isoToLocal(n.at)) });
       if (n.offline) meta.createSpan({ cls: "ob-np-offline", text: t("notify.offline") });
       if (!n.read) row.createSpan("ob-np-dot");
@@ -701,8 +697,10 @@ export class BoardView extends ItemView {
     input.value = unnamed ? "" : c.title;
     el.replaceWith(input);
     const fit = () => {
-      input.setCssProps({ height: "auto" });
-      input.setCssProps({ height: `${input.scrollHeight}px` });
+      input.addClass("ob-measuring");
+      const h = input.scrollHeight;
+      input.removeClass("ob-measuring");
+      input.setCssProps({ height: `${h}px` });
     };
     fit();
     input.oninput = fit;

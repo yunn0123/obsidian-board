@@ -2,7 +2,7 @@
 
 A shared sticky-note project board for Obsidian, built for two people working on the same vault folder. Every card is a plain Markdown file with YAML frontmatter, so the board stays readable and editable without the plugin, and AI coding agents (Claude Code, Codex) can read and update it through an optional MCP server.
 
-> **Note:** the plugin's interface is currently in Traditional Chinese (繁體中文). The default board folder is `便條板`, and you can rename it in settings.
+> **Note:** the interface follows Obsidian's language: English, or Traditional Chinese (繁體中文) when Obsidian is set to Chinese. The default board folder is `便條板`, and you can rename it in settings.
 
 ![Board, columns by type](docs/screenshots/board-light.png)
 
@@ -20,7 +20,7 @@ A shared sticky-note project board for Obsidian, built for two people working on
 - **Pick, don't type.** Assignee, requester and type are chosen from a menu of known people (you, everyone on the board, and anyone in presence) or existing types, with "Add…" for a new one.
 - **English and Traditional Chinese.** The interface follows Obsidian's language: Chinese shows Traditional Chinese, anything else shows English. Dates and sorting follow the language too.
 - **Images.** Paste, drag or attach images in comments and in the card body. Files are saved with Obsidian's attachment settings. Cards show a thumbnail of the first image, and images open in a lightbox (← / → to switch, Esc to close). Images that have not synced yet show a placeholder that is replaced automatically when the file arrives.
-- **Notifications.** When your teammate creates a card, changes a status, comments or assigns a card to you, a bell in the toolbar shows an unread count and a notice pops up. Optional desktop notifications are available. Changes made while Obsidian was closed are summarised the next time you open it.
+- **Notifications.** When a card is created, changes status, is completed, gets a new comment or is assigned to you somewhere else (your teammate, or an AI agent through MCP), a bell in the toolbar shows an unread count and a notice pops up. Notifications say which card changed and how, for example *Card “Login API” was updated*, not who changed it. Optional desktop notifications are available. Changes made while Obsidian was closed are summarised the next time you open it.
 - **Presence.** See who is online and which card they are looking at.
 - **Theme aware.** All styles use Obsidian's theme variables, so light and dark mode, custom themes and your accent color apply automatically.
 
@@ -34,7 +34,7 @@ A shared sticky-note project board for Obsidian, built for two people working on
 | Editing the body in the popup | ![](docs/screenshots/body-edit-light.png) | ![](docs/screenshots/body-edit-dark.png) |
 | Gantt chart | ![](docs/screenshots/gantt-light.png) | ![](docs/screenshots/gantt-dark.png) |
 | Drag to another type | ![](docs/screenshots/drag-drop-target-light.png) | ![](docs/screenshots/drag-drop-target-dark.png) |
-| English interface | ![](docs/screenshots/board-en-light.png) | ![](docs/screenshots/board-en-dark.png) |
+| Traditional Chinese interface | ![](docs/screenshots/board-zh-light.png) | ![](docs/screenshots/board-zh-dark.png) |
 | Pick from a menu | ![](docs/screenshots/menu-assignee-en-light.png) | ![](docs/screenshots/menu-assignee-en-dark.png) |
 | Resolved comments | ![](docs/screenshots/comments-resolved-en-light.png) | ![](docs/screenshots/comments-resolved-en-dark.png) |
 | Quick add in a column | ![](docs/screenshots/quick-add-light.png) | ![](docs/screenshots/quick-add-dark.png) |
@@ -71,7 +71,7 @@ Once the plugin is listed in the Obsidian community plugin directory:
 2. Create one subfolder per card type, such as `Design` or `Development`.
 3. Open the plugin settings, set the board folder and your name.
 4. Open the board from the sticky-note icon in the left ribbon, or run **Open board** (開啟便條板) from the command palette.
-5. Use the **新增便條紙** (New card) button in the toolbar or the command of the same name to add cards.
+5. Use the **New card** (新增便條紙) button in the toolbar or the command of the same name to add cards.
 
 ## Settings
 
@@ -168,7 +168,7 @@ Tools: `list_types`, `list_cards`, `get_card`, `create_card`, `edit_card`, `move
 
 - **Relay's free plan does not sync attachments.** Text and comments sync, but your teammate sees an "image not synced yet" placeholder instead of your images.
 - **Notifications only happen while Obsidian is open.** There are no mobile push or chat notifications. Changes made while Obsidian was closed are summarised on the next launch.
-- **"Who did it" is a guess.** A file change that the plugin did not write, and that you are not typing in the editor, is treated as your teammate's. Edits you make outside Obsidian (another editor, or the MCP server on your own machine) are reported as theirs. Comments carry an author, so your own comments never notify you.
+- **Notifications don't say who made a change.** A Markdown file doesn't record who edited it, so notifications only name the card and what happened. A file change that the plugin did not write, and that you are not typing in the editor, counts as a change from elsewhere, so edits you make outside Obsidian (another editor, or the MCP server on your own machine) also notify you. Comments carry an author, so your own comments never notify you, and a comment notification shows its author.
 - **Presence writes small files.** While the plugin is enabled it writes `<board folder>/_presence/<your name>.md` when you open a card and every 30 seconds, so your teammate can see you. Folders starting with `_` or `.` are ignored by the board.
 - **Presence uses each device's clock.** A person is treated as offline after 2 minutes without an update, so large clock differences between devices can cause false "offline" states.
 - **Concurrent edits** to the same card are resolved by your sync tool. The plugin and the MCP server only write the fields that changed to keep conflicts small.

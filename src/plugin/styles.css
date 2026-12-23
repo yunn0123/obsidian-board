@@ -1011,10 +1011,20 @@ button.ob-cm-dep:hover { background: var(--background-modifier-hover); border-co
 }
 .ob-np-item:hover { background: var(--background-modifier-hover); }
 .ob-np-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; font-size: var(--font-ui-small); color: var(--text-muted); }
-.ob-np-who { font-weight: var(--font-semibold); color: var(--text-normal); }
-.ob-np-item.is-unread .ob-np-line { color: var(--text-normal); }
-.ob-np-card { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
-.ob-np-card-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-normal); }
+.ob-np-icon {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--background-modifier-hover);
+  color: var(--text-muted);
+}
+.ob-np-icon svg { width: 15px; height: 15px; }
+.ob-np-line { color: var(--text-normal); overflow-wrap: anywhere; }
+.ob-np-item.is-unread .ob-np-line { font-weight: var(--font-semibold); }
 .ob-np-detail {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1039,6 +1049,8 @@ button.ob-cm-dep:hover { background: var(--background-modifier-hover); border-co
 .ob-notice-wrap { cursor: pointer; }
 .ob-notice { display: flex; flex-direction: column; gap: 4px; max-width: 320px; }
 .ob-notice-head { display: flex; align-items: center; gap: 6px; }
+.ob-notice-icon { flex: none; display: flex; }
+.ob-notice-icon svg { width: 14px; height: 14px; }
 .ob-notice-who { font-weight: var(--font-semibold); }
 .ob-notice-card { font-size: var(--font-ui-smaller); opacity: 0.8; }
 .ob-notice-detail { font-size: var(--font-ui-smaller); opacity: 0.9; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1792,3 +1804,6 @@ button.ob-text-btn .ob-btn-icon svg { width: 13px; height: 13px; }
 .ob-last-comment.is-resolved .ob-lc-text { color: var(--text-faint); }
 .ob-last-comment.is-resolved .ob-avatar { opacity: 0.55; }
 .ob-last-comment .ob-unread-dot { margin-right: -2px; }
+
+/* 量 textarea 內容高度時暫時用 */
+.ob-measuring { height: auto !important; }
