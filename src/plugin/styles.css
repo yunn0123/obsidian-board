@@ -120,7 +120,10 @@ body {
   display: flex;
   flex-direction: column;
   gap: var(--size-4-3);
-  padding: var(--size-4-4) var(--size-4-4) var(--size-4-2) !important;
+}
+/* 選擇器要蓋過 Obsidian 的 `.workspace-leaf-content .view-content` */
+.workspace-leaf-content[data-type="sticky-board-view"] .view-content.ob-board {
+  padding: var(--size-4-4) var(--size-4-4) var(--size-4-2);
 }
 
 /* 工具列 */
@@ -201,7 +204,7 @@ body {
   height: 1px;
   margin: 0;
 }
-.ob-mine:has(input:focus-visible) { box-shadow: 0 0 0 2px var(--background-modifier-border-focus); }
+.ob-mine.is-focus-visible { box-shadow: 0 0 0 2px var(--background-modifier-border-focus); }
 .ob-mine.is-active {
   border-color: transparent;
   background: hsla(var(--interactive-accent-hsl), 0.14);
@@ -486,13 +489,22 @@ body {
 .modal.ob-modal .ob-form .setting-item.setting-item {
   display: grid;
   grid-template-columns: var(--ob-label-w) minmax(0, 1fr);
-  column-gap: var(--size-4-4);
-  row-gap: 2px;
+  gap: 0 var(--size-4-4);
   align-items: center;
   padding: 6px 0;
   border: none;
 }
-.ob-form .setting-item-info { display: contents; }
+/* 名稱在左欄、說明在控制項下方：info 疊在整列上，沿用外層的欄與列 */
+.modal.ob-modal .ob-form .setting-item:not(.ob-cm-foot) .setting-item-info {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-row: 1 / span 2;
+  grid-template-columns: subgrid;
+  grid-template-rows: subgrid;
+  align-items: center;
+  align-self: stretch;
+  margin: 0;
+}
 .ob-form .setting-item-name {
   grid-column: 1;
   grid-row: 1;
@@ -502,6 +514,7 @@ body {
 .ob-form .setting-item-description {
   grid-column: 2;
   grid-row: 2;
+  margin-top: 2px; /* 用 margin 而不是 row-gap：沒有說明的列不留空隙 */
   padding: 0;
   font-size: var(--font-ui-smaller);
   color: var(--text-faint);
@@ -869,7 +882,8 @@ button.ob-cm-dep:hover { background: var(--background-modifier-hover); border-co
 .ob-attach-text .ob-btn-icon svg { width: 14px; height: 14px; }
 
 /* lightbox：全螢幕深色底，圖片置中，左右切換 */
-.ob-lightbox-container .modal-bg { background-color: rgba(0, 0, 0, 0.85) !important; opacity: 1 !important; }
+/* Obsidian 會在 .modal-bg 上直接寫 opacity: 0.85，所以這裡給不透明的黑＝85% 黑 */
+.ob-lightbox-container .modal-bg { background-color: #000; }
 .modal.ob-lightbox {
   width: 100vw;
   height: 100vh;
@@ -912,10 +926,10 @@ button.ob-cm-dep:hover { background: var(--background-modifier-hover); border-co
   width: 44px;
   height: 44px;
   border-radius: 50%;
-  background: rgba(255, 255, 255, 0.12) !important;
-  color: #fff !important;
 }
-.ob-lb-nav:hover { background: rgba(255, 255, 255, 0.24) !important; }
+/* 選擇器要蓋過 Obsidian 的 `.clickable-icon:hover` */
+.ob-lightbox .ob-lb-nav.clickable-icon { background: rgba(255, 255, 255, 0.12); color: #fff; }
+.ob-lightbox .ob-lb-nav.clickable-icon:hover { background: rgba(255, 255, 255, 0.24); }
 .ob-lb-nav svg { width: 24px; height: 24px; }
 .ob-lb-prev { left: 16px; }
 .ob-lb-next { right: 16px; }
@@ -1380,7 +1394,7 @@ button.ob-add-field svg { width: 12px; height: 12px; }
 .ob-card:hover .ob-drag-handle { opacity: 1; }
 .ob-drag-handle:hover { background: var(--background-modifier-hover); color: var(--text-normal); }
 .ob-drag-handle:active { cursor: grabbing; }
-.ob-card:has(.ob-drag-handle) .ob-card-top { padding-right: 18px; }
+.ob-card.has-drag-handle .ob-card-top { padding-right: 18px; }
 .ob-card.is-dragging { opacity: 0.45; transform: none; box-shadow: none; }
 .ob-col { transition: background-color 120ms ease, box-shadow 120ms ease; }
 .ob-col.is-drop-target {
@@ -1712,7 +1726,8 @@ button.ob-col-add svg { width: 14px; height: 14px; }
 .ob-menu-add.is-input { background: transparent; }
 .ob-menu-add.is-input:focus-within { box-shadow: inset 0 0 0 1px var(--ob-focus-line); }
 .ob-menu-empty { padding: 6px var(--size-4-2); color: var(--text-faint); }
-.is-menu-open { background: var(--background-modifier-hover) !important; }
+/* 開著選單的按鈕保持 hover 底色；重複 class 是為了蓋過各按鈕自己的底色 */
+.is-menu-open.is-menu-open.is-menu-open { background: var(--background-modifier-hover); }
 
 /* 單選欄位按鈕（新增視窗） */
 button.ob-pick {
@@ -1804,6 +1819,3 @@ button.ob-text-btn .ob-btn-icon svg { width: 13px; height: 13px; }
 .ob-last-comment.is-resolved .ob-lc-text { color: var(--text-faint); }
 .ob-last-comment.is-resolved .ob-avatar { opacity: 0.55; }
 .ob-last-comment .ob-unread-dot { margin-right: -2px; }
-
-/* 量 textarea 內容高度時暫時用 */
-.ob-measuring { height: auto !important; }

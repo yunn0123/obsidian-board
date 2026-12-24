@@ -1,6 +1,6 @@
 {
   "name": "sticky-board-mcp",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "MCP server for Sticky Board: lets Claude Code, Codex and other MCP clients read and update a shared Obsidian sticky-note kanban board (plain Markdown files).",
   "type": "module",
   "license": "MIT",
@@ -17,8 +17,9 @@
   },
   "files": [
     "dist/mcp/*.js",
+    "dist/mcp/*.mjs",
     "dist/core/*.js",
-    "!dist/**/*.test.js",
+    "!dist/**/*.test.*",
     "README.md",
     "LICENSE"
   ],
@@ -29,9 +30,10 @@
     "access": "public"
   },
   "scripts": {
-    "build": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.json && tsc -p tsconfig.plugin.json && node scripts/build-plugin.mjs && node -e \"require('fs').chmodSync('dist/mcp/server.js',0o755)\"",
-    "test": "npm run build && node --test \"dist/**/*.test.js\"",
+    "build": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.json && tsc -p src/plugin && node scripts/build-plugin.mjs && node -e \"require('fs').chmodSync('dist/mcp/server.js',0o755)\"",
+    "test": "npm run build && node --test \"dist/**/*.test.{js,mjs}\"",
     "start": "node dist/mcp/server.js",
+    "lint": "eslint . && stylelint \"src/**/*.css\"",
     "smoke": "npm run build && node dist/scripts/smoke.js",
     "install-plugin": "node scripts/install-plugin.mjs",
     "dev-plugin": "node scripts/build-plugin.mjs --dev",
@@ -45,7 +47,16 @@
   "devDependencies": {
     "@types/node": "^22.20.8",
     "esbuild": "^0.28.2",
+    "eslint": "9.39.1",
+    "eslint-plugin-obsidianmd": "0.6.0",
     "obsidian": "^1.16.0",
+    "stylelint": "17.6.0",
+    "stylelint-no-unsupported-browser-features": "8.1.1",
     "typescript": "^5.9.3"
+  },
+  "overrides": {
+    "eslint-plugin-n": {
+      "minimatch": "11.0.22"
+    }
   }
 }

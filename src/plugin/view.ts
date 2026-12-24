@@ -222,6 +222,8 @@ export class BoardView extends ItemView {
     const mine = bar.createEl("label", { cls: this.plugin.settings.onlyMine ? "ob-mine is-active" : "ob-mine" });
     const cb = mine.createEl("input", { type: "checkbox" });
     cb.checked = this.plugin.settings.onlyMine;
+    cb.onfocus = () => mine.toggleClass("is-focus-visible", cb.matches(":focus-visible"));
+    cb.onblur = () => mine.removeClass("is-focus-visible");
     setIcon(mine.createSpan("ob-btn-icon"), "user-check");
     mine.createSpan({ text: this.plugin.settings.myName ? t("toolbar.onlyMineNamed", { name: this.plugin.settings.myName }) : t("toolbar.onlyMine") });
     cb.onchange = async () => {
@@ -566,6 +568,7 @@ export class BoardView extends ItemView {
     if (this.mode === "columns") {
       const handle = card.createDiv({ cls: "ob-drag-handle", attr: { "aria-label": t("card.dragHandle") } });
       setIcon(handle, "grip-vertical");
+      card.addClass("has-drag-handle");
       handle.addEventListener("mousedown", () => (card.draggable = true));
       handle.addEventListener("mouseup", () => (card.draggable = false));
       card.addEventListener("dragstart", (e) => {
@@ -697,10 +700,8 @@ export class BoardView extends ItemView {
     input.value = unnamed ? "" : c.title;
     el.replaceWith(input);
     const fit = () => {
-      input.addClass("ob-measuring");
-      const h = input.scrollHeight;
-      input.removeClass("ob-measuring");
-      input.setCssProps({ height: `${h}px` });
+      input.style.removeProperty("height"); // 先還原成內容高度再量
+      input.setCssProps({ height: `${input.scrollHeight}px` });
     };
     fit();
     input.oninput = fit;

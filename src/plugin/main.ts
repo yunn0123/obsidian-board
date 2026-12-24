@@ -44,7 +44,7 @@ export default class BoardPlugin extends Plugin {
 
   async onload() {
     // 介面語言跟著 Obsidian：中文 → 繁中，其它 → 英文
-    setLang(langFromLocale(typeof getLanguage === "function" ? getLanguage() : window.localStorage.getItem("language")));
+    setLang(langFromLocale(getLanguage()));
     await this.loadSettings();
     this.store = new BoardStore(this.app, () => this.settings.boardFolder);
     this.presence = new Presence(this.app, () => this.store.root, () => this.settings.myName);

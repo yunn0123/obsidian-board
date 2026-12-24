@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.3.1 (2026-12-24)
+
+Cleans up the warnings from Obsidian's automated plugin review. The board looks and works the same.
+
+### Changed
+
+- Styles no longer use `!important`, `:has()`, `display: contents` or multi-column properties.
+- Code that needs Node.js now lives only in the MCP server's `.mts` files, separate from the code the plugin shares.
+- `npm run lint` runs the same ESLint and CSS checks as the review.
+
+The MCP server's tools and its `dist/mcp/server.js` path are unchanged from 0.3.0.
+
 ## 0.3.0 (2026-12-24)
 
 ### Changed

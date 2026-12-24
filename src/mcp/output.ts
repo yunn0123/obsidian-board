@@ -1,6 +1,6 @@
 // MCP 回傳給 AI 的便條紙 JSON（純函式，方便測試）。
-import type { LoadedCard } from "./board.js";
-import { parseThread } from "./comments.js";
+import type { LoadedCard } from "./board.mjs";
+import { parseThread } from "../core/comments.js";
 
 /**
  * 完整一張：所有欄位 + comments（依檔案順序，每則帶 resolved：是否在「已結束」標記之前）

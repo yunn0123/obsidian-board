@@ -170,10 +170,8 @@ export class CardModal extends Modal {
     });
     input.value = unnamed ? "" : c.title;
     const fit = () => {
-      input.addClass("ob-measuring");
-      const h = input.scrollHeight;
-      input.removeClass("ob-measuring");
-      input.setCssProps({ height: `${h}px` });
+      input.style.removeProperty("height"); // 先還原成內容高度再量
+      input.setCssProps({ height: `${input.scrollHeight}px` });
     };
     window.setTimeout(fit, 0);
     input.oninput = fit;

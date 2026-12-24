@@ -1,16 +1,16 @@
 // 便條板資料夾的讀寫：<board>/<type>/<id>.md
-import { promises as fs } from "node:fs";
+import { promises as fs, type Dirent } from "node:fs";
 import path from "node:path";
 import { randomBytes } from "node:crypto";
 import {
   applyPatch, Card, CardPatch, GithubRef, newCardDocument, nowIso, parseCard, serialize, Status, STATUSES,
-} from "./card.js";
-import { appendCommentToFile, commentTime, mapBodyOfFile, reopenComments, resolveComments } from "./comments.js";
-import { plan, Plan, validateDependencies } from "./graph.js";
-import { planMove, renameDeps, renameLinks } from "./move.js";
-import { BoardError, ID_RE, isHidden, nextId, validateDue, validateTypeName } from "./rules.js";
+} from "../core/card.js";
+import { appendCommentToFile, commentTime, mapBodyOfFile, reopenComments, resolveComments } from "../core/comments.js";
+import { plan, Plan, validateDependencies } from "../core/graph.js";
+import { planMove, renameDeps, renameLinks } from "../core/move.js";
+import { BoardError, ID_RE, isHidden, nextId, validateDue, validateTypeName } from "../core/rules.js";
 
-export { BoardError, ID_RE, slugify, validateTypeName } from "./rules.js";
+export { BoardError, ID_RE, slugify, validateTypeName } from "../core/rules.js";
 
 export interface LoadedCard extends Card {
   /** 相對於便條板資料夾的路徑，例：程式開發/dev-012.md */
@@ -75,11 +75,11 @@ export class Board {
   async load(): Promise<BoardSnapshot> {
     const cards: LoadedCard[] = [];
     const problems: Problem[] = [];
-    let entries;
+    let entries: Dirent[];
     try {
       entries = await fs.readdir(this.dir, { withFileTypes: true });
-    } catch (e: any) {
-      if (e.code === "ENOENT") throw new BoardError(`便條板資料夾不存在：${this.dir}`);
+    } catch (e) {
+      if (e instanceof Error && "code" in e && e.code === "ENOENT") throw new BoardError(`便條板資料夾不存在：${this.dir}`);
       throw e;
     }
     for (const d of entries) {
@@ -167,7 +167,7 @@ export class Board {
     try {
       await fs.access(abs);
       throw new BoardError(`檔案已存在：${rel}`);
-    } catch (e: any) {
+    } catch (e) {
       if (e instanceof BoardError) throw e;
     }
     const body = input.body ?? "";
@@ -273,7 +273,7 @@ export class Board {
     try {
       await fs.access(dest);
       throw new BoardError(`目的檔案已存在：${destRel}`);
-    } catch (e: any) {
+    } catch (e) {
       if (e instanceof BoardError) throw e;
     }
     // 先寫新檔、刪舊檔，再改引用（任何時候都至少有一份完整的便條紙）
@@ -315,7 +315,7 @@ export class Board {
       try {
         await fs.access(dest);
         throw new BoardError(`目的檔案已存在：${destRel}`);
-      } catch (e: any) {
+      } catch (e) {
         if (e instanceof BoardError) throw e;
       }
       await atomicWrite(dest, out);

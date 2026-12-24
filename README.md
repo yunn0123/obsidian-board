@@ -186,7 +186,7 @@ npm run smoke          # end-to-end MCP test against a temporary folder
 npm run install-plugin -- --vault "/absolute/path/MyVault"   # copy the built plugin into a vault
 ```
 
-Project layout: `src/core/` is shared parsing, dependency graph and rules; `src/plugin/` is the Obsidian plugin; `src/mcp/` is the MCP server.
+Project layout: `src/core/` is shared parsing, dependency graph and rules; `src/plugin/` is the Obsidian plugin; `src/mcp/` is the MCP server (its Node-only code is in `.mts` files). `npm run lint` runs the same checks as Obsidian's plugin review.
 
 ## License
 

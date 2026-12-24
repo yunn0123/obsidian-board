@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { Board } from "./board.js";
+import { Board } from "./board.mjs";
 import { cardJson } from "./output.js";
 
 test("MCP 輸出：comments 每則帶 resolved，comments_resolved 記誰、何時、幾則；reopen 後消失", async () => {
