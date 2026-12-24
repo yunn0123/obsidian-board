@@ -1,7 +1,7 @@
 {
   "id": "sticky-board",
   "name": "Sticky Board",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "minAppVersion": "1.8.7",
   "description": "Share a sticky-note project board with a teammate: columns by type, dependency ordering, comments, images, and who is viewing which card.",
   "author": "yunn0123",

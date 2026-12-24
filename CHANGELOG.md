@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.2 (2026-12-24)
+
+Changes how releases are published. The plugin and the MCP server work the same as in 0.3.1.
+
+### Changed
+
+- GitHub Actions now tests, builds and publishes each release from its tag, instead of a manual upload.
+- `main.js`, `manifest.json` and `styles.css` come with a GitHub artifact attestation that shows which commit and workflow built them. To check a downloaded file, run `gh attestation verify main.js -R yunn0123/obsidian-board`.
+
 ## 0.3.1 (2026-12-24)
 
 Cleans up the warnings from Obsidian's automated plugin review. The board looks and works the same.
