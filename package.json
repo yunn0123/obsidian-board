@@ -1,6 +1,6 @@
 {
   "name": "sticky-board-mcp",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "MCP server for Sticky Board: lets Claude Code, Codex and other MCP clients read and update a shared Obsidian sticky-note kanban board (plain Markdown files).",
   "type": "module",
   "license": "MIT",
